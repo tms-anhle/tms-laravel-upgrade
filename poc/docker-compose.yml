@@ -1,0 +1,37 @@
+# PHP_VERSION=8.0 docker compose run --rm php <lệnh>
+services:
+  php:
+    build:
+      context: ./docker
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.0}
+    image: upgrade-harness-php:${PHP_VERSION:-8.0}
+    volumes:
+      - ${APP_DIR:-./app}:/app
+      - ${TOOLS_DIR:-./tools}:/tools
+      - composer-cache:/root/.composer/cache
+    environment:
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: pharmacy
+      DB_USERNAME: root
+      DB_PASSWORD: secret
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_DATABASE: pharmacy
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-psecret"]
+      interval: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/mysql
+
+volumes:
+  composer-cache:

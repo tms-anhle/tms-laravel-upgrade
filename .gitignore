@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+
+# Dữ liệu chạy (mặc định nằm ở ~/.tms-upgrade, thư mục này là của bản CLI cũ)
+runs/
+
+# PoC: dự án mẫu là repo git riêng + vendor — dựng lại bằng examples/pharmacy/setup.sh
+poc/app/
+poc/tools/rector/vendor/
+
+# Bí mật và rác hệ điều hành
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+
+# Đánh dấu thời gian PoC
+poc/reports/.*-start

@@ -1,0 +1,38 @@
+# Môi trường chạy thử dùng chung (đóng gói cùng tms-upgrade).
+# Harness đặt: PHP_VERSION, APP_DIR, TOOLS_DIR, HARNESS_DB_NAME, HARNESS_DB_PASSWORD.
+services:
+  php:
+    build:
+      context: ./docker
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.1}
+    image: tms-upgrade-php:${PHP_VERSION:-8.1}
+    volumes:
+      - ${APP_DIR:?APP_DIR}:/app
+      - ${TOOLS_DIR:?TOOLS_DIR}:/tools
+      - composer-cache:/root/.composer/cache
+    environment:   # biến môi trường thật thắng .env → app luôn trỏ vào DB tạm của harness
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: ${HARNESS_DB_NAME:-app}
+      DB_USERNAME: root
+      DB_PASSWORD: ${HARNESS_DB_PASSWORD:-secret}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${HARNESS_DB_PASSWORD:-secret}
+      MYSQL_DATABASE: ${HARNESS_DB_NAME:-app}
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/mysql
+
+volumes:
+  composer-cache:

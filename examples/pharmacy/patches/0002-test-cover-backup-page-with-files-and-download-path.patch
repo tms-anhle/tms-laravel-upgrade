@@ -1,0 +1,452 @@
+From 8de66cba13acd904a707898034c8956b5a8597f6 Mon Sep 17 00:00:00 2001
+From: upgrade-harness <harness@localhost>
+Date: Thu, 26 Nov 2026 08:49:06 +0700
+Subject: [PATCH 2/2] test: cover backup page with files and download path
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ tests/Feature/Characterization/PagesTest.php  |  19 +
+ .../__golden__/page.admin.backup.download.txt |   2 +
+ .../page.admin.backup.with-files.txt          | 391 ++++++++++++++++++
+ 3 files changed, 412 insertions(+)
+ create mode 100644 tests/Feature/Characterization/__golden__/page.admin.backup.download.txt
+ create mode 100644 tests/Feature/Characterization/__golden__/page.admin.backup.with-files.txt
+
+diff --git a/tests/Feature/Characterization/PagesTest.php b/tests/Feature/Characterization/PagesTest.php
+index cab9c4d..05b4c67 100644
+--- a/tests/Feature/Characterization/PagesTest.php
++++ b/tests/Feature/Characterization/PagesTest.php
+@@ -61,6 +61,25 @@ class PagesTest extends CharacterizationTestCase
+         $this->assertNoMismatches();
+     }
+ 
++    /** Trang backup khi có file .zip — nhánh code dùng Flysystem adapter (vỡ khi lên Flysystem 3). */
++    public function test_backup_page_with_files(): void
++    {
++        $root = storage_path('framework/testing/backup-disk');
++        config(['filesystems.disks.local.root' => $root]);
++        \Illuminate\Support\Facades\File::deleteDirectory($root);
++        $file = "$root/Laravel/2026-01-14-23-00-00.zip";
++        @mkdir(dirname($file), 0777, true);
++        file_put_contents($file, str_repeat('x', 2048));
++        touch($file, strtotime('2026-01-14 23:00:00'));
++
++        $res = $this->actingAs($this->admin)->get('/backup');
++        $this->checkGolden('page.admin.backup.with-files', "GET /backup (1 zip)\n" . $this->describeResponse($res));
++        $res = $this->actingAs($this->admin)->get('/backup/download?disk=local&path=Laravel%2F2026-01-14-23-00-00.zip&file_name=Laravel%2F2026-01-14-23-00-00.zip');
++        $this->checkGolden('page.admin.backup.download', "GET /backup/download\n" . $this->describeResponse($res, false));
++        \Illuminate\Support\Facades\File::deleteDirectory($root);
++        $this->assertNoMismatches();
++    }
++
+     public function test_guest_pages_render_the_same(): void
+     {
+         foreach (['login', 'register', 'forgot-password', 'reset-password/fake-token', 'dashboard', 'sales'] as $uri) {
+diff --git a/tests/Feature/Characterization/__golden__/page.admin.backup.download.txt b/tests/Feature/Characterization/__golden__/page.admin.backup.download.txt
+new file mode 100644
+index 0000000..f9806a0
+--- /dev/null
++++ b/tests/Feature/Characterization/__golden__/page.admin.backup.download.txt
+@@ -0,0 +1,2 @@
++GET /backup/download
++STATUS: 500
+diff --git a/tests/Feature/Characterization/__golden__/page.admin.backup.with-files.txt b/tests/Feature/Characterization/__golden__/page.admin.backup.with-files.txt
+new file mode 100644
+index 0000000..eff32d1
+--- /dev/null
++++ b/tests/Feature/Characterization/__golden__/page.admin.backup.with-files.txt
+@@ -0,0 +1,391 @@
++GET /backup (1 zip)
++STATUS: 200
++BODY:
++<!DOCTYPE html>
++<html lang="en">
++<head>
++    <meta charset="UTF-8">
++    <meta name="viewport" content="width=device-width, initial-scale=1.0">
++    <meta http-equiv="X-UA-Compatible" content="ie=edge">
++    <!-- csrf token -->
++    <meta name="csrf-token" content="[CSRF]">
++    <title>Laravel - Backups</title>
++    <!-- Favicon -->
++    <link rel="shortcut icon" type="image/x-icon" href="http://localhost/assets/img/favicon.png">
++    <!-- Bootstrap CSS -->
++    <link rel="stylesheet" href="http://localhost/assets/css/bootstrap.min.css">
++    <!-- Fontawesome CSS -->
++    <link rel="stylesheet" href="http://localhost/assets/plugins/fontawesome/css/fontawesome.min.css">
++    <!-- Feathericon CSS -->
++    <link rel="stylesheet" href="http://localhost/assets/css/feathericon.min.css">
++
++    <link rel="stylesheet" href="http://localhost/assets/css/icons.min.css">
++    <!-- Snackbar CSS -->
++	<link rel="stylesheet" href="http://localhost/assets/plugins/snackbar/snackbar.min.css">
++    <!-- Sweet Alert css -->
++    <link rel="stylesheet" href="http://localhost/assets/plugins/sweetalert2/sweetalert2.min.css">
++    <!-- Snackbar Css -->
++    <link rel="stylesheet" href="http://localhost/assets/plugins/snackbar/snackbar.min.css">
++    <!-- Select2 Css -->
++    <link rel="stylesheet" href="http://localhost/assets/plugins/select2/css/select2.min.css">
++    <!-- Main CSS -->
++    <link rel="stylesheet" href="http://localhost/assets/css/style.css">
++    <!-- Page CSS -->
++        <!--[if lt IE 9]>
++        <script src="assets/js/html5shiv.min.js"></script>
++        <script src="assets/js/respond.min.js"></script>
++    <![endif]-->
++</head>
++<body>
++
++    <!-- Main Wrapper -->
++    <div class="main-wrapper">
++
++        <!-- Header -->
++        <!-- Header -->
++<div class="header">
++
++	<!-- Logo -->
++	<div class="header-left">
++		<a href="http://localhost/dashboard" class="logo">
++			<img src="http://localhost/assets/img/logo.png " alt="Logo">
++		</a>
++		<a href="http://localhost/dashboard" class="logo logo-small">
++			<img src="http://localhost/assets/img/logo-small.png" alt="Logo" width="30" height="30">
++		</a>
++	</div>
++	<!-- /Logo -->
++
++	<a href="javascript:void(0);" id="toggle_btn">
++		<i class="fe fe-text-align-left"></i>
++	</a>
++
++	<!-- Mobile Menu Toggle -->
++	<a class="mobile_btn" id="mobile_btn">
++		<i class="fa fa-bars"></i>
++	</a>
++	<!-- /Mobile Menu Toggle -->
++
++	<!-- Header Right Menu -->
++	<ul class="nav user-menu">
++		<li class="nav-item dropdown">
++			<a href="#" data-target="#add_sales" title="make a sale" data-toggle="modal" class="dropdown-toggle nav-link">
++				<i class="fas fa-clipboard"></i>
++			</a>
++		</li>
++		<!-- Notifications -->
++		<li class="nav-item dropdown noti-dropdown">
++
++			<a href="#" class="dropdown-toggle nav-link" data-toggle="dropdown">
++				<i class="fe fe-bell"></i> <span class="badge badge-pill">0</span>
++			</a>
++			<div class="dropdown-menu notifications">
++				<div class="topnav-dropdown-header">
++					<span class="notification-title">Notifications</span>
++					<a href="http://localhost/notification" class="clear-noti">Mark All As Read </a>
++				</div>
++				<div class="noti-content">
++					<ul class="notification-list">
++
++					</ul>
++				</div>
++				<div class="topnav-dropdown-footer">
++					<a href="#">View all Notifications</a>
++				</div>
++			</div>
++		</li>
++		<!-- /Notifications -->
++
++		<!-- User Menu -->
++		<li class="nav-item dropdown has-arrow">
++			<a href="#" class="dropdown-toggle nav-link" data-toggle="dropdown">
++				<span class="user-img"><img class="rounded-circle" src="http://localhost/assets/img/avatar.png" width="31" alt="avatar"></span>
++			</a>
++			<div class="dropdown-menu">
++				<div class="user-header">
++					<div class="avatar avatar-sm">
++						<img src="http://localhost/assets/img/avatar.png" alt="User Image" class="avatar-img rounded-circle">
++					</div>
++					<div class="user-text">
++						<h6>Jamal Admin</h6>
++					</div>
++				</div>
++
++				<a class="dropdown-item" href="http://localhost/profile">My Profile</a>
++				<a class="dropdown-item" href="http://localhost/settings">Settings</a>
++				<a href="javascript:void(0)" class="dropdown-item">
++					<form action="http://localhost/logout" method="post">
++					<input type="hidden" name="_token" value="[CSRF]">					<button type="submit" class="btn">Logout</button>
++				</form>
++				</a>
++			</div>
++		</li>
++		<!-- /User Menu -->
++
++	</ul>
++	<!-- /Header Right Menu -->
++
++</div>
++<!-- /Header -->        <!-- /Header -->
++
++        <!-- Sidebar -->
++        <!-- Sidebar -->
++<div class="sidebar" id="sidebar">
++	<div class="sidebar-inner slimscroll">
++		<div id="sidebar-menu" class="sidebar-menu">
++
++			<ul>
++				<li class="menu-title">
++					<span>Main</span>
++				</li>
++				<li class="">
++					<a href="http://localhost/dashboard"><i class="fe fe-home"></i> <span>Dashboard</span></a>
++				</li>
++
++								<li class="">
++					<a href="http://localhost/categories"><i class="fe fe-layout"></i> <span>Categories</span></a>
++				</li>
++
++								<li class="submenu">
++					<a href="#"><i class="fe fe-document"></i> <span> Products</span> <span class="menu-arrow"></span></a>
++					<ul style="display: none;">
++						<li><a class="" href="http://localhost/products">Products</a></li>
++						<li><a class="" href="http://localhost/products/create">Add Product</a></li>						<li><a class="" href="http://localhost/products/outstock">Out-Stock</a></li>						<li><a class="" href="http://localhost/products/expired">Expired</a></li>					</ul>
++				</li>
++
++								<li class="submenu">
++					<a href="#"><i class="fe fe-star-o"></i> <span> Purchase</span> <span class="menu-arrow"></span></a>
++					<ul style="display: none;">
++						<li><a class="" href="http://localhost/purchases">Purchase</a></li>
++												<li><a class="" href="http://localhost/purchases/create">Add Purchase</a></li>
++											</ul>
++				</li>
++												<li class="submenu">
++					<a href="#"><i class="fe fe-activity"></i> <span> Sale</span> <span class="menu-arrow"></span></a>
++					<ul style="display: none;">
++						<li><a class="" href="http://localhost/sales">Sales</a></li>
++												<li><a class="" href="http://localhost/sales/create">Add Sale</a></li>
++											</ul>
++				</li>
++
++								<li class="submenu">
++					<a href="#"><i class="fe fe-user"></i> <span> Supplier</span> <span class="menu-arrow"></span></a>
++					<ul style="display: none;">
++						<li><a class="" href="http://localhost/suppliers">Supplier</a></li>
++						<li><a class="" href="http://localhost/suppliers/create">Add Supplier</a></li>					</ul>
++				</li>
++
++								<li class="submenu">
++					<a href="#"><i class="fe fe-document"></i> <span> Reports</span> <span class="menu-arrow"></span></a>
++					<ul style="display: none;">
++						<li><a class="" href="http://localhost/sales/reports">Sale Report</a></li>
++						<li><a class="" href="http://localhost/purchases/reports">Purchase Report</a></li>
++					</ul>
++				</li>
++
++								<li class="submenu">
++					<a href="#"><i class="fe fe-lock"></i> <span> Access Control</span> <span class="menu-arrow"></span></a>
++					<ul style="display: none;">
++												<li><a class="" href="http://localhost/permissions">Permissions</a></li>
++																		<li><a class="" href="http://localhost/roles">Roles</a></li>
++											</ul>
++				</li>
++
++								<li class="">
++					<a href="http://localhost/users"><i class="fe fe-users"></i> <span>Users</span></a>
++				</li>
++
++				<li class="">
++					<a href="http://localhost/profile"><i class="fe fe-user-plus"></i> <span>Profile</span></a>
++				</li>
++				<li class="active">
++					<a href="http://localhost/backup"><i class="material-icons">backup</i> <span>Backups</span></a>
++				</li>
++								<li class="">
++					<a href="http://localhost/settings">
++						<i class="material-icons">settings</i>
++						 <span> Settings</span>
++					</a>
++				</li>
++							</ul>
++		</div>
++	</div>
++</div>
++<!-- /Sidebar -->        <!-- /Sidebar -->
++
++        <!-- Page Wrapper -->
++        <div class="page-wrapper">
++
++            <div class="content container-fluid">
++
++                <!-- Page Header -->
++                <div class="page-header">
++                    <div class="row">
++                        <div class="col-sm-7 col-auto">
++	<h3 class="page-title">Backups</h3>
++	<ul class="breadcrumb">
++		<li class="breadcrumb-item"><a href="http://localhost/dashboard">Dashboard</a></li>
++		<li class="breadcrumb-item active">App Backups</li>
++	</ul>
++</div>
++<div class="col-sm-5 col">
++    <form action="http://localhost/backup/create" method="post">
++        <input type="hidden" name="_token" value="[CSRF]">        <input type="hidden" name="_method" value="PUT">        <button class="btn btn-primary float-right mt-2" type="submit">Create Backup</button>
++    </form>
++
++</div>
++
++                    </div>
++                </div>
++                <!-- /Page Header -->
++
++<div class="row">
++	<div class="col-sm-12">
++		<div class="card">
++			<div class="card-body">
++				<div class="table-responsive">
++					<table id="category-table" class="datatable table table-striped table-bordered table-hover table-center mb-0">
++						<thead>
++							<tr style="boder:1px solid black;">
++                                <th>ID</th>
++                                <th>Disk</th>
++                                <th>Backup Date</th>
++                                <th>File Size</th>
++								<th class="text-center action-btn">Actions</th>
++							</tr>
++						</thead>
++						<tbody>
++                                                        <tr>
++                                <td>1</td>
++                                <td>local</td>
++                                <td>14 January 2026, 23:00</td>
++                                <td>0 MB</td>
++                                <td class="text-center">
++                                    <div class="actions">
++                                                                                <a class="float-left" href="http://localhost/backup/download?disk=local&path=Laravel%2F2026-01-14-23-00-00.zip&file_name=Laravel%2F2026-01-14-23-00-00.zip">
++                                            <button title="download backup" class="btn btn-primary" >
++                                                <i class="fe fe-download"></i>
++                                            </button>
++                                        </a>
++                                                                                <form action="http://localhost/backup/delete/Laravel/2026-01-14-23-00-00.zip?disk=local" method="post">
++                                            <input type="hidden" name="_token" value="[CSRF]">                                            <input type="hidden" name="_method" value="DELETE">                                            <button title="delete backup" class="btn btn-danger" type="submit">
++                                                <i class="fe fe-trash"></i>
++                                            </button>
++                                        </form>
++                                    </div>
++                                </td>
++                            </tr>
++                            						</tbody>
++					</table>
++				</div>
++			</div>
++		</div>
++	</div>
++</div>
++
++                <!-- add sales modal-->
++                <!-- Add Sale Modal -->
++<div class="modal fade" id="add_sales" aria-hidden="true" role="dialog">
++    <div class="modal-dialog modal-dialog-centered" role="document">
++        <div class="modal-content">
++            <div class="modal-header">
++                <h5 class="modal-title">Sell Product</h5>
++                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
++                    <span aria-hidden="true">&times;</span>
++                </button>
++            </div>
++            <div class="modal-body">
++                <form method="POST" action="http://localhost/sales">
++                    <input type="hidden" name="_token" value="[CSRF]">                    <div class="row form-row">
++                        <div class="col-12">
++                            <div class="form-group">
++                                <label>Product <span class="text-danger">*</span></label>
++                                <select class="select2 form-select form-control" name="product">
++                                                                                                                                                                        <option value="1">Paracetamol 500mg</option>
++                                                                                                                                                                                                                                                            <option value="2">Amoxicillin 250mg</option>
++                                                                                                                                                        </select>
++                            </div>
++                        </div>
++                        <div class="col-12">
++                            <div class="form-group">
++                                <label>Quantity</label>
++                                <input type="number" value="1" class="form-control" name="quantity">
++                            </div>
++                        </div>
++                    </div>
++                    <button type="submit" class="btn btn-primary btn-block">Save Changes</button>
++                </form>
++            </div>
++        </div>
++    </div>
++</div>
++<!-- /ADD Sale Modal -->                 <!-- / add sales modal -->
++            </div>
++        </div>
++        <!-- /Page Wrapper -->
++
++    </div>
++    <!-- /Main Wrapper -->
++
++</body>
++<!-- jQuery -->
++<script src="http://localhost/assets/plugins/jquery/jquery.min.js"></script>
++
++<!-- Bootstrap Core JS -->
++<script src="http://localhost/assets/js/popper.min.js"></script>
++<script src="http://localhost/assets/js/bootstrap.min.js"></script>
++<script src="http://localhost/assets/plugins/slimscroll/jquery.slimscroll.min.js"></script>
++<!-- Sweet Alert Js -->
++<script src="http://localhost/assets/plugins/sweetalert2/sweetalert2.min.js"></script>
++<!-- Snackbar Js -->
++<script src="http://localhost/assets/plugins/snackbar/snackbar.min.js"></script>
++<!-- Select2 JS -->
++<script src="http://localhost/assets/plugins/select2/js/select2.min.js"></script>
++<!-- Custom JS -->
++<script src="http://localhost/assets/js/script.js"></script>
++<script>
++    $(document).ready(function(){
++        $('body').on('click','#deletebtn',function(){
++            var id = $(this).data('id');
++            var route = $(this).data('route');
++            swal.queue([
++                {
++                    title: "Are you sure?",
++                    text: "You won't be able to revert this!",
++                    type: "warning",
++                    showCancelButton: !0,
++                    confirmButtonText: '<i class="fe fe-trash mr-1"></i> Delete!',
++                    cancelButtonText: '<i class="fa fa-times mr-1"></i> Cancel!',
++                    confirmButtonClass: "btn btn-success mt-2",
++                    cancelButtonClass: "btn btn-danger ml-2 mt-2",
++                    buttonsStyling: !1,
++                    preConfirm: function(){
++                        return new Promise(function(){
++                            $.ajax({
++                                url: route,
++                                type: "DELETE",
++                                data: {"id": id},
++                                success: function(){
++                                    swal.insertQueueStep(
++                                        Swal.fire({
++                                            title: "Deleted!",
++                                            text: "Resource has been deleted.",
++                                            type: "success",
++                                            showConfirmButton: !1,
++                                            timer: 1500,
++                                        })
++                                    )
++                                    $('.datatable').DataTable().ajax.reload();
++                                }
++                            })
++
++                        })
++                    }
++                }
++            ]).catch(swal.noop);
++        });
++    });
++    </script>
++<!-- Page JS -->
++
++</html>
+-- 
+2.54.0
+

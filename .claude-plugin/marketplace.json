@@ -1,0 +1,12 @@
+{
+  "name": "tms",
+  "owner": { "name": "TMS" },
+  "metadata": { "description": "tms-laravel-upgrade — nâng cấp Laravel/PHP legacy có kiểm chứng" },
+  "plugins": [
+    {
+      "name": "tms-upgrade",
+      "source": "./plugin",
+      "description": "Nâng cấp Laravel/PHP legacy có kiểm chứng (survey → plan → safety net → run → report)."
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "tms-upgrade",
+  "version": "0.3.0",
+  "description": "Nâng cấp Laravel/PHP legacy có kiểm chứng: khảo sát, plan, characterization test, pipeline có gate trong Docker, agent sửa lỗi, duyệt khác biệt, báo cáo vi/ja.",
+  "author": { "name": "TMS" },
+  "keywords": ["laravel", "php", "upgrade", "legacy", "migration"]
+}

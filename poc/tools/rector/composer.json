@@ -1,0 +1,7 @@
+{
+    "require": {
+        "rector/rector": "^2.0",
+        "driftingly/rector-laravel": "^2.0"
+    },
+    "config": { "sort-packages": true }
+}

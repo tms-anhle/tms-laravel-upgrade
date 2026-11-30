@@ -1,0 +1,58 @@
+# Plan nâng cấp cho tms-upgrade. Lưu tại <TMS_UPGRADE_HOME>/plans/<name>.toml (xem tool doctor → plans_dir).
+# Đường dẫn tương đối tính từ thư mục chứa file plan; nên dùng đường dẫn tuyệt đối cho source.
+# Ví dụ thật đã chạy được: Pharmacy Management System, Laravel 8 / PHP 8.1 → Laravel 13 / PHP 8.5.
+
+[project]
+name = "pharmacy"                          # chữ thường, không dấu cách — dùng đặt tên run
+source = "/abs/path/to/repo"               # repo git của dự án đích (harness clone, KHÔNG sửa repo gốc)
+start_ref = "safety-net-l8"                # tag/branch có code gốc + characterization test + golden
+protected = ["tests/Feature/Characterization/*"]   # agent không được sửa (glob, khớp cả thư mục con)
+accepted_diffs_file = "tests/Feature/Characterization/CharacterizationTestCase.php"   # chứa const ACCEPTED_DIFFS
+# skip_insecure_framework = true   # mặc định: chặng mà Composer từ chối cài laravel/framework vì lỗ hổng chưa vá
+#                                   # → tự bỏ qua và gộp vào chặng kế tiếp (vd L9 bị chặn → gộp vào L10/L12). false = dừng chờ người.
+# compose_file / tools_dir: BỎ TRỐNG để dùng môi trường đóng gói kèm (PHP 8.0–8.5 + MySQL 8.0, Rector cài tự động)
+
+[project.env]                              # ghi đè vào .env của workspace (lấy từ .env.example)
+DB_HOST = "mysql"                          # giữ nguyên "mysql" (tên service trong Docker)
+DB_DATABASE = "pharmacy"
+DB_USERNAME = "root"
+DB_PASSWORD = "secret"
+# Thêm biến mà package mới bắt buộc lúc boot, nếu khảo sát đã biết (vd MAIL_FROM_ADDRESS cho laravel-backup v10)
+
+[gates]
+characterization_dir = "tests/Feature/Characterization"
+golden_dir = "tests/Feature/Characterization/__golden__"
+compile_commands = ["route:cache", "view:cache"]   # thêm "config:cache" nếu bản gốc chạy được lệnh này
+smoke_login = { email = "admin@admin.com", password = "admin" }   # tài khoản có trong seeder
+smoke_pages = ["/dashboard", "/products"]  # trang GET không tham số, cần đăng nhập, phải trả 200
+
+# Gate có sẵn: boot, characterization, lint, deprecations, compile, smoke, audit
+
+# ---------------------------------------------------------------- hop 0: luôn có — xác nhận lưới an toàn xanh trên bản gốc
+[[hops]]
+name = "baseline"
+php = "8.1"                                # PHP tối thiểu THỰC TẾ theo composer.lock (survey: php_floor)
+gates = ["boot", "characterization"]
+
+# ---------------------------------------------------------------- hop nâng cấp
+[[hops]]
+name = "laravel-12"
+php = "8.3"                                # PHP đủ cho framework + mọi package đích của hop này
+remove = ["fruitcake/laravel-cors"]        # package bỏ hẳn (có sẵn trong framework / không còn dùng)
+remove_dev = ["facade/ignition"]
+require = { "php" = "^8.2", "laravel/framework" = "^12.0", "laravel/sanctum" = "^4.0" }
+require_dev = { "spatie/laravel-ignition" = "^2.9", "phpunit/phpunit" = "^11.5" }
+rector = "rector-l12.php"                  # có sẵn: rector-l12.php (gộp L9..L12), rector-l13.php
+migrate_phpunit = true                     # khi đổi major PHPUnit (9 → 10+)
+gates = ["boot", "characterization", "lint", "deprecations", "compile", "smoke", "audit"]
+hints = """
+Gợi ý cụ thể cho agent sửa lỗi: package thay thế, breaking change đã biết, chỗ cần đọc UPGRADING.md trong vendor/.
+"""
+
+# Hop chỉ đổi PHP: không require gì, chỉ composer_update = true
+[[hops]]
+name = "php-8.5"
+php = "8.5"
+composer_update = true
+gates = ["boot", "characterization", "lint", "deprecations", "compile", "smoke", "audit"]
+hints = "Chỉ đổi runtime PHP. Xử lý deprecation mới trong code app (không sửa vendor/)."

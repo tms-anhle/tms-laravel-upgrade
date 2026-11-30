@@ -1,0 +1,66 @@
+# Ví dụ — kế hoạch nâng cấp: Pharmacy Management System — Laravel 8 / PHP 8.1 → Laravel 13 / PHP 8.5
+# Lộ trình B: bỏ qua L9–L11 (advisory chưa vá, Composer chặn cài) — nhảy L8 → L12 → L13.
+
+[project]
+name = "pharmacy"
+source = "__REPO__"                     # setup.sh thay bằng đường dẫn repo vừa dựng
+start_ref = "safety-net-l8"           # code gốc + characterization test
+protected = ["tests/Feature/Characterization/*"]   # agent không được sửa (golden + test)
+accepted_diffs_file = "tests/Feature/Characterization/CharacterizationTestCase.php"
+
+[project.env]                          # ghi vào .env của workspace (khớp docker-compose)
+DB_HOST = "mysql"
+DB_DATABASE = "pharmacy"
+DB_USERNAME = "root"
+DB_PASSWORD = "secret"
+
+[gates]
+characterization_dir = "tests/Feature/Characterization"
+golden_dir = "tests/Feature/Characterization/__golden__"
+compile_commands = ["route:cache", "view:cache"]   # config:cache hỏng sẵn từ bản gốc (closure trong config) — không đưa vào gate
+smoke_login = { email = "admin@admin.com", password = "admin" }
+smoke_pages = ["/dashboard", "/products", "/sales", "/purchases", "/suppliers", "/users", "/roles", "/backup", "/settings"]
+
+# ---------------------------------------------------------------- hop 0: xác nhận lưới an toàn xanh trên bản gốc
+[[hops]]
+name = "baseline"
+php = "8.1"
+gates = ["boot", "characterization"]
+
+# ---------------------------------------------------------------- hop 1: L8 → L12
+[[hops]]
+name = "laravel-12"
+php = "8.3"
+remove = ["fruitcake/laravel-cors", "fx3costa/laravelchartjs", "yajra/laravel-datatables", "doctrine/dbal"]
+remove_dev = ["facade/ignition"]
+require = { "php" = "^8.2", "laravel/framework" = "^12.71", "icehouse-ventures/laravel-chartjs" = "^5.0", "yajra/laravel-datatables-oracle" = "^12.0", "laravel/sanctum" = "^4.0", "laravel/tinker" = "^2.10", "spatie/laravel-backup" = "^9.3|^10.0", "spatie/laravel-permission" = "^6.0", "qcod/laravel-app-settings" = "^1.7.1", "guzzlehttp/guzzle" = "^7.8" }
+require_dev = { "spatie/laravel-ignition" = "^2.9", "nunomaduro/collision" = "^8.6", "phpunit/phpunit" = "^11.5", "barryvdh/laravel-debugbar" = "^3.15|^4.0", "mockery/mockery" = "^1.6", "fakerphp/faker" = "^1.23", "laravel/sail" = "^1.41" }
+rector = "rector-l12.php"
+migrate_phpunit = true
+gates = ["boot", "characterization", "lint", "deprecations", "compile", "smoke", "audit"]
+hints = """
+Nhảy gộp 4 major (9, 10, 11, 12): đối chiếu upgrade guide của từng bản.
+- fruitcake/laravel-cors đã bỏ: dùng middleware CORS có sẵn của framework từ L9.
+- fx3costa/laravelchartjs → icehouse-ventures/laravel-chartjs (fork đang bảo trì).
+- L9 chuyển sang Flysystem 3 (API adapter thay đổi). L11+ dùng Carbon 3 (một số method bị bỏ).
+- spatie/laravel-permission v5 → v6, spatie/laravel-backup → v10: đọc UPGRADING.md trong vendor/ của package.
+- Giữ cấu trúc app kiểu cũ (Kernel, RouteServiceProvider) — không chuyển sang skeleton mới của L11.
+"""
+
+# ---------------------------------------------------------------- hop 2: L12 → L13
+[[hops]]
+name = "laravel-13"
+php = "8.4"                            # spatie/laravel-ignition bản hỗ trợ L13 yêu cầu PHP 8.4
+require = { "php" = "^8.4", "laravel/framework" = "^13.40", "laravel/tinker" = "^3.0", "yajra/laravel-datatables-oracle" = "^13.0" }
+require_dev = { "spatie/laravel-ignition" = "^2.13" }
+rector = "rector-l13.php"
+gates = ["boot", "characterization", "lint", "deprecations", "compile", "smoke", "audit"]
+hints = "Laravel 13 yêu cầu PHP 8.3+. Dùng bộ Rector không chuyển sang attribute (thay đổi tối thiểu)."
+
+# ---------------------------------------------------------------- hop 3: PHP 8.5
+[[hops]]
+name = "php-8.5"
+php = "8.5"
+composer_update = true
+gates = ["boot", "characterization", "lint", "deprecations", "compile", "smoke", "audit"]
+hints = "Chỉ đổi runtime PHP. Xử lý deprecation mới của PHP 8.5 trong code app (không sửa vendor/)."

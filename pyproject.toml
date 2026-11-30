@@ -1,0 +1,23 @@
+[project]
+name = "tms-upgrade"
+version = "0.3.0"
+description = "Harness nâng cấp Laravel legacy có AI hỗ trợ (engine + MCP server cho plugin Claude Code)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+api = ["anthropic>=0.70"]   # chỉ cần cho --agent claude (Messages API)
+
+[project.scripts]
+tms-upgrade = "upgrade_harness.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["upgrade_harness", "upgrade_harness.web"]
+
+[tool.setuptools.package-data]
+upgrade_harness = ["assets/*", "assets/**/*"]
+"upgrade_harness.web" = ["static/*"]
