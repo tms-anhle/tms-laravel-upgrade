@@ -21,7 +21,7 @@ from ..runstate import answer_approval, read_json
 from . import fs, jobs, projects
 
 STATIC = Path(__file__).resolve().parent / "static"
-UI_API_VERSION = 2   # tăng khi thêm/đổi API — giao diện so với số này để nhắc khởi động lại server cũ
+UI_API_VERSION = 5   # tăng khi thêm/đổi API — giao diện so với số này để nhắc khởi động lại server cũ
 ROUTES: list[tuple[str, re.Pattern, callable]] = []
 
 
@@ -128,6 +128,24 @@ def api_plan_approve(_q, b, name):
         raise HttpError(409, "Plan vừa thay đổi — tải lại trang rồi duyệt")
     p["plan_approved"] = {"hash": h, "at": time.strftime("%Y-%m-%d %H:%M")}
     return projects.save_project(p)
+
+
+@route("POST", "/api/projects/(?P<name>[\\w-]+)/safety-net/skip")
+def api_safety_skip(_q, b, name):
+    """Bỏ qua (hoặc bật lại) test đối chiếu: ghi vào hồ sơ dự án + cờ characterization trong plan."""
+    p = projects.get_project(name)
+    sn = p.setdefault("safety_net", {})
+    skip = bool(b.get("skip", True))
+    if skip:
+        sn["skipped"] = {"at": time.strftime("%Y-%m-%d %H:%M"), "reason": str(b.get("reason") or "")[:500]}
+    else:
+        sn.pop("skipped", None)
+    projects.save_project(p)
+    changed = projects.set_plan_characterization(name, not skip)
+    if "plan_approved" in p and changed:   # plan đổi → phải duyệt lại
+        p.pop("plan_approved", None)
+        projects.save_project(p)
+    return {"skipped": skip, "plan_changed": changed}
 
 
 @route("POST", "/api/projects/(?P<name>[\\w-]+)/safety-net/commit")
@@ -272,6 +290,12 @@ def api_run(q, _b, run):
     st["started"] = s.get("started")
     st["finished"] = s.get("finished")
     st["approvals_all"] = [read_json(p) for p in sorted((rd / "approvals").glob("*.json"))] if (rd / "approvals").exists() else []
+    from . import advise
+    st["decisions"] = advise.decisions(rd)
+    hop = st.get("current_hop") or ""
+    st["advice"] = read_json(advise.advice_path(rd, hop)) if hop else None
+    st["advise_job"] = next((j["id"] for j in jobs.list_jobs(s.get("project"), 30)
+                             if j.get("kind") == "advise" and j.get("run") == run and j.get("hop") == hop and j.get("state") == "running"), None)
     return st
 
 
@@ -333,6 +357,68 @@ def api_report(_q, _b, run):
                             ":!composer.lock", ":!tests"], capture_output=True, text=True)
         out["shortstat"] = r.stdout.strip()
     return out
+
+
+@route("POST", "/api/runs/(?P<run>[\\w.-]+)/decide")
+def api_decide(_q, b, run):
+    """Ghi quyết định của người dùng cho một chặng (bỏ qua bước kiểm tra / chỉ dẫn cho agent), rồi chạy tiếp."""
+    from . import advise
+    rd = _run_dir(run)
+    hop = str(b.get("hop", ""))
+    if not hop:
+        raise HttpError(400, "Thiếu tên chặng")
+    d = advise.save_decision(rd, hop, b.get("waive") if "waive" in b else None,
+                             b.get("instruction") if "instruction" in b else None)
+    out = {"decisions": d}
+    if b.get("resume", True):
+        out["resume"] = launcher.resume_run(run, agent=b.get("agent") or None, max_cost=b.get("max_cost") or None)
+    return out
+
+
+@route("POST", "/api/runs/(?P<run>[\\w.-]+)/advise")
+def api_advise(_q, b, run):
+    from . import advise
+    rd = _run_dir(run)
+    s = read_json(rd / "status.json") or {}
+    hop = str(b.get("hop") or s.get("current_hop") or "")
+    if not hop:
+        raise HttpError(400, "Không xác định được chặng")
+    j = jobs.start_job("advise", s.get("project") or "", f"Agent phân tích chặng {hop}", lambda job: advise.advise_job(job, rd, hop))
+    jobs.Job(j["id"]).update(run=run, hop=hop)
+    return {**j, "run": run, "hop": hop}
+
+
+def _run_project(rd: Path) -> dict | None:
+    s = read_json(rd / "status.json") or {}
+    try:
+        return projects.get_project(s.get("project") or "")
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+@route("GET", "/api/runs/(?P<run>[\\w.-]+)/deliver")
+def api_deliver_info(q, _b, run):
+    from . import deliver
+    rd = _run_dir(run)
+    d = deliver.info(rd, _run_project(rd))
+    if d.get("ok"):
+        branch = (d.get("delivered") or {}).get("branch") or d["suggest_branch"]
+        d["commands"] = deliver.commands(d, branch, (q.get("base") or [d["base_default"]])[0])
+    return d
+
+
+@route("POST", "/api/runs/(?P<run>[\\w.-]+)/deliver")
+def api_deliver(_q, b, run):
+    from . import deliver
+    rd = _run_dir(run)
+    res = deliver.create_branch(rd, str(b.get("branch", "")).strip(), bool(b.get("reset_author")), bool(b.get("strip_coauthor")))
+    proj = _run_project(rd)
+    if proj:
+        proj.setdefault("deliveries", {})[run] = {**res, "base": b.get("base")}
+        projects.save_project(proj)
+    d = deliver.info(rd, proj)
+    res["commands"] = deliver.commands(d, res["branch"], str(b.get("base") or d.get("base_default") or "main"))
+    return res
 
 
 @route("POST", "/api/runs/(?P<run>[\\w.-]+)/customer-report")

@@ -14,6 +14,10 @@ Tham số: `$ARGUMENTS`. Tên dự án → `<plans_dir>/<tên>.toml` (gọi `doc
 5. Có `pending_approvals`: với từng yêu cầu, hỏi người dùng bằng AskUserQuestion. Câu hỏi phải tự đủ nghĩa: hop, lý do agent đưa ra, regex và chuỗi thay thế, và nhận định của bạn (khác biệt do framework hay có thể là đổi nghiệp vụ). Lựa chọn: Chấp nhận / Từ chối / Xem thêm (đọc file `.actual.txt` trong workspace rồi hỏi lại). Gọi `run_approve` đúng với lựa chọn, kèm `note` nếu người dùng có ghi chú. Agent chờ tối đa 14 phút, hết giờ tự từ chối.
 6. Kết thúc:
    - `done` → tóm tắt từng hop (tự động / agent sửa, thời gian, chi phí, commit) và gợi ý `/tms-upgrade:report`.
-   - `needs_human` / `needs_agent` → nêu gate đỏ và nguyên nhân (đọc `run_report` nếu cần chi tiết). Đề nghị: (a) bạn cùng người dùng sửa trong `workspace` rồi `run_resume`; (b) `run_resume` với agent/ngân sách khác; (c) dừng. Không sửa file golden/characterization.
+   - `needs_human` / `needs_agent` → MỤC TIÊU LÀ NÂNG CẤP ĐƯỢC, không dừng ở đây. Nêu gate đỏ và nguyên nhân (đọc `run_report` nếu cần).
+     Lấy phương án agent đã đề xuất trong `hops[].agent.options` (nếu trống: tự đọc workspace để đề xuất 2–4 phương án, mỗi phương án có rủi ro).
+     Hỏi người dùng bằng AskUserQuestion, mỗi lựa chọn ghi rõ rủi ro: (a) phương án sửa → `run_decide` với `instruction`;
+     (b) chấp nhận rủi ro, bỏ qua gate không đạt ở chặng này → `run_decide` với `waive` (bắt buộc có lý do; nêu rủi ro của từng gate);
+     (c) cùng người dùng sửa trong `workspace` rồi `run_resume`; (d) dừng. Không sửa file golden/characterization.
    - `error` / `stopped` → nêu `message` và `log_tail`.
 7. Người dùng muốn dừng → `run_stop`.

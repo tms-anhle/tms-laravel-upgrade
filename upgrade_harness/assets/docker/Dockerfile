@@ -1,4 +1,4 @@
-# Image PHP dùng chung cho mọi bước nâng cấp: build với --build-arg PHP_VERSION=8.0|8.1|...|8.5
+# Image PHP dùng chung cho mọi bước nâng cấp: build với --build-arg PHP_VERSION=7.2|7.3|7.4|8.0|...|8.5
 ARG PHP_VERSION=8.0
 FROM php:${PHP_VERSION}-cli
 

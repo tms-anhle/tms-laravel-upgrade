@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .env import DockerEnv, Workspace, truncate
 from .gates import GateConfig, format_results, run_gates
-from .policy import AgentOutcome, apply_accepted_diff, check_command, check_writable, valid_php_regex
+from .policy import AgentOutcome, apply_accepted_diff, check_command, check_writable, parse_options, valid_php_regex
 
 HARNESS_ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ("sh", "gates", "propose-diff", "note")
@@ -46,7 +46,16 @@ Công cụ (QUAN TRỌNG — máy host KHÔNG có PHP; mọi lệnh php/composer
 Mỗi lần gọi Bash chỉ gọi MỘT script ở trên (không nối nhiều lệnh bằng && ; | ở ngoài chuỗi) — lệnh khác sẽ bị từ chối.
 
 Cách làm: đọc lỗi → định vị file → sửa → chạy `{bin}/gates` để kiểm chứng → lặp.
-Khi `{bin}/gates` báo tất cả PASS, kết thúc bằng tóm tắt ngắn các thay đổi. Harness sẽ tự kiểm chứng lại."""
+Khi `{bin}/gates` báo tất cả PASS, kết thúc bằng tóm tắt ngắn các thay đổi. Harness sẽ tự kiểm chứng lại.
+
+Nếu KHÔNG thể làm mọi gate XANH (đã thử 2–3 hướng không được, cần quyết định của người, hoặc chỉ còn cách đánh đổi):
+DỪNG, kết thúc bằng phân tích nguyên nhân ngắn gọn rồi một khối ```json đề xuất 2–4 phương án để NGƯỜI DÙNG chọn:
+{{"options": [{{"title": "...", "detail": "làm gì, sửa file nào", "risk_level": "thấp|trung bình|cao",
+  "risk": "rủi ro / đánh đổi cụ thể với nghiệp vụ, bảo mật, vận hành", "kind": "instruction" | "waive",
+  "instruction": "chỉ dẫn cụ thể để agent làm nếu người dùng chọn (kind=instruction)",
+  "gates": ["tên gate sẽ bỏ qua nếu chọn (kind=waive)"]}}]}}
+Luôn có ít nhất một phương án sửa (instruction). Chỉ đề xuất bỏ qua gate (waive) khi thật sự không sửa được, nêu rõ rủi ro.
+Không đề xuất tắt cơ chế chặn advisory, sửa golden/test, hay hạ version để né lỗ hổng."""
 
 
 # ====================================================================== tiến trình công cụ (gọi từ <run>/bin/*)
@@ -313,6 +322,7 @@ class ClaudeCodeAgent:
             sub = result.get("subtype", "")
             if sub == "success" and not result.get("is_error"):
                 o.status, o.summary = "fixed", (result.get("result") or "").strip()[:2000]
+                o.options = parse_options(result.get("result") or "")
             elif "budget" in sub or "max_turns" in sub:
                 o.status, o.summary = "budget_exhausted", f"Claude Code dừng: {sub}"
             else:

@@ -201,6 +201,7 @@ Trả lời cuối cùng PHẢI chứa đúng MỘT khối ```toml chứa TOÀN 
 - Tài khoản smoke test: {json.dumps(proj.get('smoke_login') or 'tìm trong database/seeders', ensure_ascii=False)}
 - Quyết định của người dùng: {json.dumps(proj.get('decisions') or {}, ensure_ascii=False)}
 - Không ghi compose_file / tools_dir (dùng môi trường đóng gói kèm).
+{"- NGƯỜI DÙNG ĐÃ BỎ QUA TEST ĐỐI CHIẾU: ghi `characterization = false` trong [project], KHÔNG đưa gate characterization vào hop nào; hop baseline chỉ có gate boot." if (proj.get("safety_net") or {}).get("skipped") else ""}
 
 # Kết quả khảo sát
 {survey.get('markdown') or '(chưa khảo sát — tự đọc composer.json/lock)'}
@@ -229,6 +230,10 @@ Trả lời cuối cùng PHẢI chứa đúng MỘT khối ```toml chứa TOÀN 
         v = validate_plan(target)
         hard = [e for e in v["errors"] if "không có ở ref" not in e]  # lưới an toàn chưa làm: chấp nhận
         job.log(f"validate: {len(v['errors'])} lỗi, {len(v['warnings'])} cảnh báo")
+        if (proj.get("safety_net") or {}).get("skipped"):
+            set_plan_characterization(proj["name"], False)   # bảo đảm cờ đúng dù agent quên
+            v = validate_plan(target)
+            hard = [e for e in v["errors"] if "không có ở ref" not in e]
         if not hard:
             explain = res["text"].split("```", 2)[-1].strip()
             return {"plan": str(target), "validation": v, "explain": explain}
@@ -327,6 +332,24 @@ Mục lục bắt buộc: 1) Tóm tắt (trước → sau, kết quả character
 
 
 # ====================================================================== git của repo gốc (bước test đối chiếu)
+
+def set_plan_characterization(name: str, enabled: bool) -> bool:
+    """Đặt [project] characterization trong plan (nếu plan đã có). Trả về True nếu file thay đổi."""
+    pp = plan_path(name)
+    if not pp.exists():
+        return False
+    text = pp.read_text()
+    line = f"characterization = {'true' if enabled else 'false'}   # false = bỏ qua test đối chiếu (đặt từ Web UI)"
+    if re.search(r"^characterization\s*=.*$", text, re.M):
+        new = re.sub(r"^characterization\s*=.*$", line, text, count=1, flags=re.M)
+    else:
+        new = re.sub(r"^(start_ref\s*=.*)$", lambda m: m.group(1) + "\n" + line, text, count=1, flags=re.M)
+    if new != text:
+        pp.with_suffix(".toml.bak").write_text(text)
+        pp.write_text(new)
+        return True
+    return False
+
 
 def git_info(proj: dict) -> dict:
     """Trạng thái git phục vụ hướng dẫn: thư mục test đã commit chưa, điểm bắt đầu có chứa bộ test không."""

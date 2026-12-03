@@ -10,12 +10,40 @@ from .env import DockerEnv, Workspace, truncate
 APP_PHP_DIRS = "app config database routes resources/views"
 
 
+# phpunit.xml của nhiều dự án ép DB khi test (vd DB_CONNECTION=sqlite, DB_DATABASE=:memory:). Harness chạy test trên
+# MySQL trong Docker → dùng bản cấu hình tạm đã bỏ các dòng <env>/<server> DB_*, xoá ngay sau khi chạy.
+_PHPUNIT_PREP = ('c=phpunit.xml; [ -f "$c" ] || c=phpunit.xml.dist; o=; '
+                 'if [ -f "$c" ] && grep -Eq \'<(env|server) name="DB_\' "$c"; then '
+                 'sed -E \'/<(env|server) name="DB_[A-Z_]+"/d\' "$c" > .phpunit.tms.xml; o="-c .phpunit.tms.xml"; fi; ')
+_PHPUNIT_DONE = 'rc=$?; rm -f .phpunit.tms.xml; (exit $rc)'
+
+
+def test_cmd(test_dir: str) -> str:
+    """Lệnh chạy test cho mọi phiên bản Laravel: `php artisan test` (Laravel 7+), nếu không có hoặc phải dùng cấu hình
+    tạm thì `vendor/bin/phpunit`. Luôn chạy trên DB MySQL của harness."""
+    return ("{ " + _PHPUNIT_PREP +
+            f"if [ -z \"$o\" ] && php artisan list --raw 2>/dev/null | grep -q '^test '; then php artisan test {test_dir}; "
+            f"else vendor/bin/phpunit $o {test_dir}; fi; " + _PHPUNIT_DONE + "; }")
+
+
+def phpunit_cmd(args: str) -> str:
+    """vendor/bin/phpunit với cùng cấu hình DB như test_cmd."""
+    return "{ " + _PHPUNIT_PREP + f"vendor/bin/phpunit $o {args}; " + _PHPUNIT_DONE + "; }"
+
+
+def tests_summary(output: str) -> str:
+    """Dòng tổng kết của artisan test ("Tests: …") hoặc PHPUnit ("OK (…)" / "Tests: …, Failures: …")."""
+    m = re.search(r"Tests:\s+(.*)", output) or re.search(r"^OK \((.*)\)", output, re.M)
+    return m.group(1).strip() if m else ""
+
+
 @dataclass
 class GateResult:
     name: str
     ok: bool
     summary: str
     details: str = ""
+    waived: bool = False          # người dùng cho bỏ qua bước này ở chặng này (chấp nhận rủi ro)
 
 
 @dataclass
@@ -54,11 +82,10 @@ def gate_characterization(env: DockerEnv, ws: Workspace, cfg: GateConfig) -> Gat
     log = ws.path / "storage/logs/laravel.log"
     if log.exists():
         log.write_text("")
-    r = env.sh(f"php artisan test {cfg.characterization_dir} 2>&1", timeout=900)
+    r = env.sh(f"{test_cmd(cfg.characterization_dir)} 2>&1", timeout=900)
     actual = sorted(golden.glob("*.actual.txt"))
     if r.ok and not actual:
-        m = re.search(r"Tests:\s+(.*)", r.output)
-        return GateResult("characterization", True, f"Khớp golden ({m.group(1).strip() if m else 'pass'})")
+        return GateResult("characterization", True, f"Khớp golden ({tests_summary(r.output) or 'pass'})")
 
     parts = []
     if actual:
@@ -91,7 +118,9 @@ def gate_lint(env: DockerEnv, ws: Workspace, cfg: GateConfig) -> GateResult:
 
 
 def gate_deprecations(env: DockerEnv, ws: Workspace, cfg: GateConfig) -> GateResult:
-    r = env.sh(f"vendor/bin/phpunit --display-deprecations {cfg.characterization_dir} 2>&1", timeout=900)
+    flag = ("$(vendor/bin/phpunit --version 2>/dev/null | grep -Eq 'PHPUnit ([1-9][0-9])\\.' && echo --display-deprecations)")
+    target = cfg.characterization_dir if (ws.path / cfg.characterization_dir).is_dir() else ""  # bỏ qua test đối chiếu → cả bộ test
+    r = env.sh(f"{phpunit_cmd(f'{flag} {target}')} 2>&1", timeout=900)
     app_code = r"/app/(app|config|database|routes|resources)/\S+"
     lines = r.output.splitlines()
     found = set()

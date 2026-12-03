@@ -156,6 +156,7 @@ Xem [examples/pharmacy](examples/pharmacy/README.md).
 | **3. Kế hoạch** | Agent soạn các chặng, harness kiểm tra tính hợp lệ | Duyệt kế hoạch |
 | **4. Nâng cấp** | Chạy từng chặng trên bản sao, agent sửa khi có bước kiểm tra không đạt | Duyệt từng khác biệt agent đề xuất chấp nhận; xử lý khi agent không sửa được |
 | **5. Báo cáo** | Agent soạn báo cáo cho khách từ kết quả thật | Đọc duyệt trước khi gửi |
+| **6. Đưa kết quả về repo** | Tạo nhánh `upgrade/...` trong repo của bạn từ bản sao làm việc (tuỳ chọn đổi tác giả commit), dựng sẵn lệnh push / tạo Pull Request | Tự push và mở Pull Request — harness **không bao giờ tự push** |
 
 ### Kết quả thực tế trên dự án mẫu
 

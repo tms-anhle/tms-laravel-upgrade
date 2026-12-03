@@ -64,3 +64,30 @@ class AgentOutcome:
     findings: list[dict] = field(default_factory=list)
     accepted_diffs: list[dict] = field(default_factory=list)
     rejected_diffs: list[dict] = field(default_factory=list)
+    options: list[dict] = field(default_factory=list)      # phương án agent đề xuất khi không tự sửa được
+
+
+def parse_options(text: str) -> list[dict]:
+    """Lấy khối ```json {"options": [...]}``` cuối cùng trong câu trả lời của agent; chuẩn hoá từng phương án."""
+    import json  # noqa: PLC0415
+    blocks = re.findall(r"```json\s*\n(.*?)```", text or "", re.S)
+    for raw in reversed(blocks):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        items = data.get("options") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            continue
+        out = []
+        for it in items[:6]:
+            if not isinstance(it, dict) or not it.get("title"):
+                continue
+            kind = it.get("kind") if it.get("kind") in ("instruction", "waive") else "instruction"
+            out.append({"title": str(it["title"])[:200], "detail": str(it.get("detail", ""))[:2000],
+                        "risk_level": str(it.get("risk_level", ""))[:20], "risk": str(it.get("risk", ""))[:1000],
+                        "kind": kind, "instruction": str(it.get("instruction", ""))[:4000],
+                        "gates": [str(g) for g in (it.get("gates") or [])][:7]})
+        if out:
+            return out
+    return []

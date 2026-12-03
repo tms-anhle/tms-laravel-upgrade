@@ -12,11 +12,7 @@ from pathlib import Path
 
 from . import paths
 from .env import DockerEnv, truncate
-
-
-def _tests_line(output: str) -> str:
-    m = re.search(r"Tests:\s+(.*)", output)
-    return m.group(1).strip() if m else ""
+from .gates import test_cmd, tests_summary as _tests_line
 
 
 def record_golden(repo: Path, php: str, characterization_dir: str, golden_dir: str | None = None,
@@ -47,11 +43,11 @@ def record_golden(repo: Path, php: str, characterization_dir: str, golden_dir: s
         for f in golden.glob("*.actual.txt") if golden.exists() else []:
             f.unlink()
         if not verify_only:
-            r1 = env.sh(f"UPDATE_GOLDEN=1 php artisan test {characterization_dir} 2>&1", timeout=1200)
+            r1 = env.sh(f"export UPDATE_GOLDEN=1; {test_cmd(characterization_dir)} 2>&1", timeout=1200)
             log.append(f"lần 1 (UPDATE_GOLDEN=1): {_tests_line(r1.output) or ('OK' if r1.ok else 'LỖI')}")
             if not r1.ok:
                 return {"ok": False, "stage": "ghi golden", "output": truncate(r1.output, 6000), "log": log}
-        r2 = env.sh(f"php artisan test {characterization_dir} 2>&1", timeout=1200)
+        r2 = env.sh(f"{test_cmd(characterization_dir)} 2>&1", timeout=1200)
         log.append(f"lần 2 (so sánh): {_tests_line(r2.output) or ('OK' if r2.ok else 'LỖI')}")
         actual = sorted(golden.glob("*.actual.txt")) if golden.exists() else []
         unstable = []

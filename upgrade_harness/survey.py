@@ -16,7 +16,7 @@ import urllib.request
 from datetime import date
 
 # Lộ trình bắt buộc: Laravel chỉ hỗ trợ nâng cấp từng major một
-LARAVEL_MIN_PHP = {8: "7.3", 9: "8.0", 10: "8.1", 11: "8.2", 12: "8.2", 13: "8.3"}
+LARAVEL_MIN_PHP = {6: "7.2", 7: "7.2", 8: "7.3", 9: "8.0", 10: "8.1", 11: "8.2", 12: "8.2", 13: "8.3"}
 # Kiến thức nghiệp vụ: package đã biết cách xử lý khi nâng cấp Laravel
 KNOWN_REPLACEMENTS = {
     "fruitcake/laravel-cors": "bỏ — CORS có sẵn từ Laravel 9 (Illuminate\\Http\\Middleware\\HandleCors)",

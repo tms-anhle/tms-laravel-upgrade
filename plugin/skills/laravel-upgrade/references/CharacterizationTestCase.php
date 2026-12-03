@@ -3,6 +3,7 @@
 namespace Tests\Feature\Characterization;
 
 // Template của tms-upgrade. Sửa các chỗ TODO(dự án); giữ nguyên cơ chế golden/ACCEPTED_DIFFS (harness dựa vào đó).
+// Viết tương thích PHP 7.4 (bản gốc Laravel 6/7 có thể chạy PHP 7.x): không dùng str_contains, match, ?->, kiểu mixed.
 
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
@@ -131,7 +132,7 @@ abstract class CharacterizationTestCase extends TestCase
         if ($withBody && !$response->isRedirect()) {
             $type = (string) $response->headers->get('Content-Type');
             $body = (string) $response->getContent();
-            if (str_contains($type, 'json')) {
+            if (strpos($type, 'json') !== false) {
                 $body = json_encode($this->ksortRecursive(json_decode($body, true)),
                     JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             }

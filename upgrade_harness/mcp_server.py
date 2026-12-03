@@ -150,6 +150,17 @@ def t_run_approve(a: dict) -> dict:
     return {"answered": res, "remaining": pending_approvals(run_dir)}
 
 
+def t_run_decide(a: dict) -> dict:
+    from .web import advise
+    run_dir = launcher.find_run(a.get("run"))
+    d = advise.save_decision(run_dir, str(a["hop"]), a.get("waive") if "waive" in a else None,
+                             a.get("instruction") if "instruction" in a else None)
+    out = {"decisions": d}
+    if a.get("resume", True):
+        out["resume"] = launcher.resume_run(a.get("run"), agent=a.get("agent") or "claude-code", max_cost=a.get("max_cost"))
+    return out
+
+
 def t_run_resume(a: dict) -> dict:
     return launcher.resume_run(a.get("run"), agent=a.get("agent"), max_cost=a.get("max_cost"))
 
@@ -200,6 +211,13 @@ TOOLS = [
     ("run_approve", "Trả lời yêu cầu duyệt khác biệt (propose-diff) của agent. CHỈ gọi sau khi NGƯỜI DÙNG đã quyết định.",
      {"run": S, "approval_id": S, "approve": {"type": "boolean"}, "note": {**S, "description": "lý do/ghi chú gửi lại agent"}},
      ["approval_id", "approve"], t_run_approve),
+    ("run_decide", "Ghi quyết định của NGƯỜI DÙNG cho chặng đang dừng rồi chạy tiếp: `instruction` = chỉ dẫn giao cho agent (ưu tiên cao nhất); "
+                   "`waive` = [{gate, reason}] bỏ qua bước kiểm tra không đạt ở chặng này (chấp nhận rủi ro, ghi vào báo cáo). "
+                   "CHỈ gọi sau khi người dùng đã chọn.",
+     {"run": S, "hop": S, "instruction": S,
+      "waive": {"type": "array", "items": {"type": "object", "properties": {"gate": S, "reason": S}, "required": ["gate", "reason"]}},
+      "max_cost": {"type": "number"}, "agent": {"type": "string", "enum": ["claude-code", "claude", "none"]},
+      "resume": {"type": "boolean", "default": True}}, ["hop"], t_run_decide),
     ("run_resume", "Chạy tiếp run đã dừng (needs_human/needs_agent/error/stopped) trên workspace hiện tại — dùng sau khi người sửa tay.",
      {"run": S, "agent": {"type": "string", "enum": ["claude-code", "claude", "none"]}, "max_cost": {"type": "number"}},
      [], t_run_resume),

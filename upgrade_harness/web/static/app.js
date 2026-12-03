@@ -7,7 +7,7 @@ const main = $("#main");
 let handlers = {};
 let routeId = 0;
 let doctor = null;
-const UI_API_VERSION = 2;
+const UI_API_VERSION = 5;
 
 async function api(path, { method = "GET", body } = {}) {
   const opts = { method, headers: {} };
@@ -50,6 +50,17 @@ const GATES = {
   smoke: ["Mở thử trên server thật", "Khởi động server thật, đăng nhập và mở các trang chính — đều phải trả về 200."],
   audit: ["Bảo mật package", "Không còn package nào có lỗ hổng bảo mật đã công bố."],
 };
+const GATE_RISK = {
+  boot: ["cao", "App có thể không khởi động được trên production. Gần như không nên bỏ qua."],
+  characterization: ["cao", "Một số trang/luồng cho kết quả KHÁC bản gốc — có thể đổi nghiệp vụ. Phải kiểm thử tay các chỗ khác biệt trước khi triển khai."],
+  lint: ["cao", "Có file PHP lỗi cú pháp — trang/chức năng dùng file đó sẽ lỗi 500."],
+  deprecations: ["thấp", "Code dùng hàm/hằng số sắp bị bỏ: vẫn chạy ở phiên bản này, sẽ hỏng khi nâng tiếp. Nên ghi việc cần làm sau."],
+  compile: ["trung bình", "Không cache được route/view: production chạy chậm hơn, hoặc lỗi nếu quy trình deploy có chạy route:cache / view:cache."],
+  smoke: ["cao", "Một số trang lỗi khi chạy trên server thật (đăng nhập hoặc trang chính trả mã khác 200)."],
+  audit: ["trung bình", "Còn package có lỗ hổng bảo mật đã công bố. Cần theo dõi và cập nhật khi có bản vá."],
+};
+const RISK_BADGE = { "thấp": "b-ok", "trung bình": "b-maj", "cao": "b-bad" };
+
 const HOPSTATE = { passed: "Xong (tự động)", fixed_by_agent: "Xong (agent đã sửa)", needs_human: "Cần bạn xử lý", needs_agent: "Có lỗi, chưa dùng agent",
   running: "Đang chạy", error: "Lỗi", stopped: "Đã dừng", pending: "Đang chạy", skipped_insecure: "Bỏ qua — bản này có lỗ hổng chưa vá" };
 const STEPLBL = { setup: "chuẩn bị", deterministic: "cập nhật package + Rector", gates: "chạy các bước kiểm tra", agent: "agent đang sửa lỗi",
@@ -119,7 +130,8 @@ function safetyTasks(d) {
   const t2 = !!(gold && gold.ok);
   const t3 = t1 && bugs.every((b) => ack[b.id]);
   const t4 = !!(g.start_has_tests && !g.char_dirty_count);
-  return { t1, t2, t3, t4, done: t1 && t2 && t3 && t4, bugs, ack, gold, g };
+  const skipped = sn.skipped || null;
+  return { t1, t2, t3, t4, done: !!skipped || (t1 && t2 && t3 && t4), skipped, bugs, ack, gold, g };
 }
 
 function planTasks(d) {
@@ -135,7 +147,7 @@ function stages(d) {
   st.setup = { state: "done" };
   st.survey = !p.survey ? { state: "todo", next: "Chạy khảo sát" } : q ? { state: "todo", next: "Trả lời câu hỏi về PHP production" } : { state: "done" };
   const s = safetyTasks(d);
-  st.safety = s.done ? { state: "done" } : { state: "todo",
+  st.safety = s.skipped ? { state: "done", skipped: true } : s.done ? { state: "done" } : { state: "todo",
     next: !s.t1 ? "Cho agent viết test đối chiếu" : !s.t2 ? (s.g.head_has_tests ? "Kiểm tra lại kết quả mẫu đang có" : "Chụp kết quả mẫu từ bản gốc") : !s.t3 ? "Xác nhận các lỗi sẵn có" : "Lưu test vào git và tạo tag" };
   const pl = planTasks(d);
   st.plan = pl.t3 ? { state: "done" } : { state: "todo",
@@ -157,10 +169,10 @@ function renderSteps(name, active, d) {
   const { st, nextKey } = stages(d);
   nav.hidden = false;
   nav.innerHTML = `<a href="#/" class="back">← Tất cả dự án</a>` + STEPS.map((s, i) => {
-    const done = (st[s.k] || {}).state === "done";
-    const cls = done ? "done" : s.k === nextKey ? "cur" : "";
-    return `<a href="${P(name)}/${s.k}" class="${s.k === active ? "active" : ""}"><span class="n ${cls}">${done ? "✓" : i}</span>
-      <span class="lbl"><b>${esc(s.t)}</b><small>${esc(s.k === nextKey ? "▶ " + (st[s.k].next || "") : s.d)}</small></span></a>`;
+    const done = (st[s.k] || {}).state === "done", skipped = (st[s.k] || {}).skipped;
+    const cls = skipped ? "skip" : done ? "done" : s.k === nextKey ? "cur" : "";
+    return `<a href="${P(name)}/${s.k}" class="${s.k === active ? "active" : ""}"><span class="n ${cls}">${skipped ? "–" : done ? "✓" : i}</span>
+      <span class="lbl"><b>${esc(s.t)}</b><small>${esc(skipped ? "⚠ Đã bỏ qua" : s.k === nextKey ? "▶ " + (st[s.k].next || "") : s.d)}</small></span></a>`;
   }).join("");
   const chip = $("#project-chip");
   chip.hidden = false;
@@ -228,8 +240,9 @@ async function followJob(jobId, rid, onDone) {
 }
 async function startJob(path, body, rid, onDone) {
   try {
-    const j = await post(path, body || {});
-    followJob(j.id, rid, onDone);
+    await post(path, body || {});
+    if (!alive(rid)) return;
+    await route();          // vẽ lại: nút của job đang chạy bị khoá + vòng xoay, khung log tự theo dõi job
     setTimeout(() => document.getElementById("job")?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 300);
   } catch (e) { toast(e.message, true); }
 }
@@ -301,7 +314,7 @@ async function pageNew(rid) {
     const shown = (scanItems || []).filter((x) => !filter || x.path.toLowerCase().includes(filter.toLowerCase()));
     main.innerHTML = `<div class="head"><div><h1>Thêm dự án</h1><div class="sub">Chọn thư mục repo Laravel trên máy. Harness không sửa repo khi nâng cấp — mọi thay đổi làm trên một bản sao riêng.</div></div></div>
       <section class="panel"><h2>1. Chọn thư mục repo</h2>
-        <div class="actions"><button class="btn primary" data-act="native">📂 Chọn thư mục trên máy…</button><button class="btn" data-act="browse">Duyệt thư mục ngay trong trang</button></div>
+        <div class="actions"><button class="btn primary" data-act="native"><span aria-hidden="true">📂</span><span> Chọn thư mục trên máy…</span></button><button class="btn" data-act="browse">Duyệt thư mục ngay trong trang</button></div>
         <div class="pathbox"><label class="f"><span>Hoặc gõ đường dẫn — gợi ý hiện ra khi gõ (vd <code>~/Documents/</code>), nhấn Enter để chọn</span>
           <input id="repo" type="text" class="mono" autocomplete="off" placeholder="~/Documents/Projects/ten-du-an" value="${esc(det ? det.repo : "")}"></label>
           <div id="sugg" class="sugg" hidden></div></div>
@@ -356,13 +369,13 @@ async function pageNew(rid) {
   }
   handlers = {
     native: async (b) => {
-      b.disabled = true; b.textContent = "Đang mở hộp thoại chọn thư mục (có thể nằm sau cửa sổ trình duyệt)…";
+      b.lastChild.textContent = " Đang chờ bạn chọn thư mục (hộp thoại có thể nằm sau cửa sổ trình duyệt)…";
       try {
         const r = await post("/api/fs/pick");
         if (!r.supported) { toast("Máy này không có hộp thoại chọn thư mục — dùng Duyệt thư mục"); folderPicker(choose); }
         else if (r.path) await choose(r.path);
       } catch (e) { toast(e.message, true); }
-      const b2 = main.querySelector("[data-act=native]"); if (b2) { b2.disabled = false; b2.textContent = "📂 Chọn thư mục trên máy…"; }
+      const b2 = main.querySelector("[data-act=native]"); if (b2) b2.lastChild.textContent = " Chọn thư mục trên máy…";
     },
     browse: () => folderPicker(choose),
     pickScan: (b) => choose(b.dataset.path),
@@ -384,7 +397,7 @@ function pageSetup(rid, name, d) {
   main.innerHTML = nextBanner(name, d, "setup") + `<div class="head"><div><h1>${esc(name)}</h1><div class="sub mono">${esc(p.repo)}</div></div>
     <div class="actions"><button class="btn" data-act="open" data-path="${esc(p.repo)}">Mở trong Finder</button><button class="btn" data-act="openCode" data-path="${esc(p.repo)}">Mở bằng VS Code</button></div></div>
     <section class="panel"><h2>Tiến độ</h2><div class="progress">${STEPS.slice(1).map((s, i) => { const x = st[s.k];
-      return `<a href="${P(name)}/${s.k}" class="pg ${x.state}"><span class="muted" style="font-size:12px">Bước ${i + 1}</span><b>${x.state === "done" ? "✓ " : ""}${esc(s.t)}</b><small>${esc(x.state === "done" ? "Xong" : x.next || s.d)}</small></a>`; }).join("")}</div></section>
+      return `<a href="${P(name)}/${s.k}" class="pg ${x.state}"><span class="muted" style="font-size:12px">Bước ${i + 1}</span><b>${x.state === "done" ? "✓ " : ""}${esc(s.t)}</b><small>${esc(x.skipped ? "Đã bỏ qua" : x.state === "done" ? "Xong" : x.next || s.d)}</small></a>`; }).join("")}</div></section>
     <div class="row"><section class="panel"><h2>Cấu hình</h2><div class="grid g2">
       <label class="f">Điểm bắt đầu (branch/tag) <span class="hint">Bước Test đối chiếu tự cập nhật khi tạo tag.</span><input id="sr" type="text" class="mono" value="${esc(p.start_ref || "")}"></label>
       <label class="f">Đích nâng cấp <span class="hint">Laravel / PHP</span><div class="grid g2"><select id="tl">${[11, 12, 13].map((v) => `<option ${+p.target_laravel === v ? "selected" : ""}>${v}</option>`).join("")}</select>
@@ -419,8 +432,8 @@ function pageSurvey(rid, name, d) {
     <div class="sub">Đọc composer.lock và tra từng package trên Packagist (chỉ gửi tên package công khai) để biết package nào phải đổi khi lên Laravel ${esc(p.target_laravel)} / PHP ${esc(p.target_php)}.</div></div></div>
     <div id="job"></div>
     ${checklist([
-      { done: !!s, title: "Chạy khảo sát", desc: "Mất khoảng 1 phút.", body: `<button class="btn primary" data-act="survey" ${busy ? "disabled" : ""}>${busy ? "Đang khảo sát…" : "Chạy khảo sát"}</button>`,
-        doneBody: `<span class="muted" style="font-size:13px">Khảo sát lúc ${esc(s && s.at)}.</span> <button class="btn sm" data-act="survey" ${busy ? "disabled" : ""}>Khảo sát lại</button>` },
+      { done: !!s, title: "Chạy khảo sát", desc: "Mất khoảng 1 phút.", body: `<button class="btn primary" data-act="survey" ${busy ? "disabled data-busy" : ""}>${busy ? "Đang khảo sát…" : "Chạy khảo sát"}</button>`,
+        doneBody: `<span class="muted" style="font-size:13px">Khảo sát lúc ${esc(s && s.at)}.</span> <button class="btn sm" data-act="survey" ${busy ? "disabled data-busy" : ""}>Khảo sát lại</button>` },
       { done: !!s && !q, title: "Trả lời câu hỏi (nếu có)",
         desc: q ? `composer.lock cần PHP ≥ ${esc(q.floor)} nhưng composer.json lại cho phép ${esc(q.declared)}. Production đang chạy PHP bản nào? Câu trả lời dùng để chạy test trên đúng PHP của bản gốc.` : "Không có câu hỏi nào.",
         body: q ? `<div class="actions"><button class="btn warn" data-act="php" data-v="${esc(q.floor)}">Production là PHP ${esc(q.floor)}</button><button class="btn" data-act="phpOther">Bản khác…</button></div>` : "",
@@ -458,6 +471,15 @@ function pageSafety(rid, name, d) {
   const php = (gold && gold.php) || (p.decisions || {}).php_production || det.php_floor || "8.1";
   const busy = runningJob(d, ["tests", "golden"]);
   const acked = T.bugs.filter((b) => T.ack[b.id]).length;
+  if (T.skipped) {
+    main.innerHTML = nextBanner(name, d, "safety") + `<div class="head"><div><h1>Test đối chiếu</h1></div></div>
+      <div class="callout warn col"><div class="txt"><b class="t">Đã bỏ qua bước này (${esc(T.skipped.at)})</b>
+        ${T.skipped.reason ? `<span>Lý do: ${esc(T.skipped.reason)}</span>` : ""}
+        <span>Khi nâng cấp, harness <b>không so được hành vi nghiệp vụ với bản gốc</b> — chỉ còn kiểm tra khởi động app, cú pháp, hàm sắp bỏ, cache, mở thử trang trên server thật và bảo mật package. Báo cáo cho khách sẽ ghi rõ rủi ro này; nên kiểm thử nghiệp vụ thủ công trước khi triển khai.</span></div>
+        <div class="actions"><a class="btn primary" href="${P(name)}/plan">Tiếp: Kế hoạch →</a><button class="btn" data-act="unskip">Bật lại test đối chiếu</button></div></div>`;
+    handlers = { unskip: async () => { await post(`/api/projects/${name}/safety-net/skip`, { skip: false }); toast("Đã bật lại test đối chiếu"); await route(); } };
+    return;
+  }
   main.innerHTML = nextBanner(name, d, "safety") + `<div class="head"><div><h1>Test đối chiếu</h1>
     <div class="sub">Trước khi nâng cấp, ghi lại <b>hành vi hiện tại</b> của app: mở từng trang, chạy từng luồng nghiệp vụ, lưu kết quả làm <b>kết quả mẫu</b>.
     Sau mỗi chặng nâng cấp, harness chạy lại và so với kết quả mẫu — khác là phát hiện ngay. Lỗi sẵn có của app cũng được giữ nguyên.</div></div></div>
@@ -465,13 +487,13 @@ function pageSafety(rid, name, d) {
     ${checklist([
       { done: T.t1, title: "1. Viết bộ test đối chiếu",
         desc: `Agent đọc route, controller, seeder rồi viết test vào <span class="mono">tests/Feature/Characterization</span>. Chỉ ghi trong thư mục đó, không sửa code app. Thường mất 10–30 phút.`,
-        body: `<button class="btn primary" data-act="write" ${busy ? "disabled" : ""}>Cho agent viết test</button>`,
-        doneBody: `<span class="muted" style="font-size:13px">Đã có test trong repo.</span> <button class="btn sm" data-act="write" ${busy ? "disabled" : ""}>Cho agent bổ sung / sửa test</button>` },
+        body: `<button class="btn primary" data-act="write" ${busy ? "disabled data-busy" : ""}>Cho agent viết test</button>`,
+        doneBody: `<span class="muted" style="font-size:13px">Đã có test trong repo.</span> <button class="btn sm" data-act="write" ${busy ? "disabled data-busy" : ""}>Cho agent bổ sung / sửa test</button>` },
       { done: T.t2, title: "2. Chụp kết quả mẫu từ bản gốc",
         desc: `Chạy bộ test trên code hiện tại (bản gốc) trong Docker, với PHP của production. Lần 1 lưu kết quả làm mẫu, lần 2 chạy lại để chắc kết quả <b>ổn định</b> (không đổi giữa các lần chạy). Mất vài phút.`,
         body: `<div class="actions"><label class="f" style="flex-direction:row;align-items:center;gap:6px">PHP của bản gốc <input id="php" type="text" value="${esc(php)}" style="width:80px"></label>
-          <button class="btn primary" data-act="golden" ${busy ? "disabled" : ""}>Chụp kết quả mẫu</button>
-          ${g.head_has_tests ? `<button class="btn" data-act="verify" ${busy ? "disabled" : ""}>Chỉ kiểm tra lại (giữ kết quả mẫu đang có)</button>` : ""}</div>
+          <button class="btn primary" data-act="golden" ${busy ? "disabled data-busy" : ""}>Chụp kết quả mẫu</button>
+          ${g.head_has_tests ? `<button class="btn" data-act="verify" ${busy ? "disabled data-busy" : ""}>Chỉ kiểm tra lại (giữ kết quả mẫu đang có)</button>` : ""}</div>
           ${g.start_exists && !g.head_is_start ? `<div class="callout warn"><div class="txt"><b class="t">Repo đang không ở điểm bắt đầu</b>
             <span>Repo đang mở branch <span class="mono">${esc(g.branch)}</span>, khác điểm bắt đầu <span class="mono">${esc(p.start_ref)}</span>. Kết quả mẫu phải chụp trên <b>bản gốc</b> — hãy checkout về bản gốc trước (vd <code>git checkout ${esc(p.start_ref)}</code>), rồi bấm “Đọc lại” ở trang Dự án.</span></div></div>` : ""}
           ${gold && !gold.ok ? goldenProblem(gold) : ""}`,
@@ -487,12 +509,23 @@ function pageSafety(rid, name, d) {
         doneBody: `<span class="muted" style="font-size:13px">Mốc bắt đầu: <span class="mono">${esc(p.start_ref)}</span> (đã chứa bộ test và kết quả mẫu).</span>` },
       { done: false, title: "Sang bước tiếp theo", desc: "Lập kế hoạch nâng cấp.", body: `<a class="btn primary" href="${P(name)}/plan">Tiếp: Kế hoạch →</a>` },
     ])}
-    ${(p.safety_net || {}).writer_summary ? `<details class="panel"><summary>Báo cáo của agent viết test</summary><div class="md">${md(p.safety_net.writer_summary)}</div></details>` : ""}`;
+    ${(p.safety_net || {}).writer_summary ? `<details class="panel"><summary>Báo cáo của agent viết test</summary><div class="md">${md(p.safety_net.writer_summary)}</div></details>` : ""}
+    <section class="panel skipbox"><h2>Không làm được bước này?</h2>
+      <div style="font-size:14px;line-height:1.55">Có thể bỏ qua để sang Kế hoạch và Nâng cấp. Khi đó harness <b>không phát hiện được thay đổi nghiệp vụ</b> so với bản gốc —
+      chỉ còn các bước kiểm tra khởi động app, cú pháp, hàm sắp bỏ, cache, mở thử trang trên server thật và bảo mật package. Báo cáo cho khách ghi rõ rủi ro này. Có thể bật lại bất cứ lúc nào.</div>
+      <div class="actions"><button class="btn warn-outline" data-act="skip">Bỏ qua Test đối chiếu</button></div></section>`;
   handlers = {
-    write: () => { if (confirm("Agent sẽ tạo/sửa file trong tests/Feature/Characterization của repo (không đụng code app). Tiếp tục?")) startJob(`/api/projects/${name}/safety-net/write`, {}, rid, () => route()); },
+    skip: async () => {
+      const reason = prompt("Bỏ qua Test đối chiếu — lý do (ghi vào hồ sơ dự án, có thể để trống):", (gold && gold.stage) ? "Test không chạy được trên bản gốc" : "");
+      if (reason === null) return;
+      await post(`/api/projects/${name}/safety-net/skip`, { skip: true, reason });
+      toast("Đã bỏ qua Test đối chiếu"); await route();
+    },
+    write: () => confirm("Agent sẽ tạo/sửa file trong tests/Feature/Characterization của repo (không đụng code app). Tiếp tục?")
+      ? startJob(`/api/projects/${name}/safety-net/write`, {}, rid, () => route()) : null,
     golden: () => {
       if (g.head_has_tests && !confirm("Chụp lại sẽ GHI ĐÈ kết quả mẫu đang có bằng hành vi hiện tại của repo. Chỉ làm khi repo đang ở bản gốc (chưa nâng cấp). Tiếp tục?")) return;
-      startJob(`/api/projects/${name}/safety-net/golden`, { php: $("#php").value.trim() }, rid, () => route());
+      return startJob(`/api/projects/${name}/safety-net/golden`, { php: $("#php").value.trim() }, rid, () => route());
     },
     verify: () => startJob(`/api/projects/${name}/safety-net/golden`, { php: $("#php").value.trim(), verify_only: true }, rid, () => route()),
     ackAll: async () => { await api(`/api/projects/${name}`, { method: "PATCH", body: { bug_ack: Object.fromEntries(T.bugs.map((b) => [b.id, true])) } }); route(); },
@@ -515,7 +548,8 @@ function goldenProblem(gold) {
   if (gold.stale) return `<div class="callout warn"><div class="txt"><b class="t">Test vừa được sửa sau lần chụp lúc ${esc(gold.at)}</b>
     <span>Kết quả mẫu cũ không còn khớp với bộ test hiện tại — bấm “Chụp kết quả mẫu” để chụp lại.</span></div></div>`;
   if (gold.stage) return `<div class="callout bad"><div class="txt"><b class="t">Test chưa chạy được (bước ${esc(gold.stage)})</b>
-    <span>Bấm “Cho agent bổ sung / sửa test” ở mục 1 — agent sẽ đọc lỗi dưới đây và sửa test. Sau đó chụp lại.</span></div></div>
+    <span>Bấm “Cho agent bổ sung / sửa test” ở mục 1 — agent sẽ đọc lỗi dưới đây và sửa test. Sau đó chụp lại.</span>
+    <span>Không sửa được? Có thể bỏ qua bước này (cuối trang) để chạy các bước tiếp theo.</span></div></div>
     <details><summary>Xem lỗi</summary><pre class="code">${esc(gold.output || gold.test_output || "")}</pre></details>`;
   return `<div class="callout bad"><div class="txt"><b class="t">${esc(gold.unstable_count)} kết quả không ổn định</b>
     <span>Chạy 2 lần ra khác nhau (thường do giờ hiện tại, token, ID ngẫu nhiên). Bấm “Cho agent bổ sung / sửa test” ở mục 1 — agent sẽ xem các khác biệt dưới đây và sửa. Sau đó chụp lại.</span></div></div>
@@ -547,15 +581,16 @@ function pagePlan(rid, name, d) {
   const kv = (o) => Object.entries(o || {}).map(([k, x]) => `${k} ${x}`).join("\n");
   main.innerHTML = nextBanner(name, d, "plan") + `<div class="head"><div><h1>Kế hoạch nâng cấp</h1>
     <div class="sub">Chia việc nâng cấp thành các <b>chặng</b> nhỏ (vd: lên Laravel 12 → lên Laravel 13 → đổi PHP). Mỗi chặng: cập nhật package, chạy công cụ tự sửa code (Rector), rồi chạy ${Object.keys(GATES).length} bước kiểm tra. Có lỗi thì agent sửa.</div></div></div>
+    ${sT.skipped ? `<div class="callout warn"><div class="txt"><b class="t">Đã bỏ qua Test đối chiếu</b><span>Kế hoạch không có bước “So với bản gốc”. Các bước kiểm tra khác vẫn chạy.</span></div><a class="btn" href="${P(name)}/safety">Xem / bật lại</a></div>` : ""}
     ${!sT.done ? `<div class="callout warn"><div class="txt"><b class="t">Nên làm xong bước Test đối chiếu trước</b><span>Kế hoạch cần mốc bắt đầu chứa sẵn bộ test. Vẫn có thể cho agent soạn trước.</span></div><a class="btn" href="${P(name)}/safety">Tới Test đối chiếu</a></div>` : ""}
     <div id="job"></div>
     ${checklist([
       { done: T.t1, title: "1. Soạn kế hoạch", desc: "Agent đọc kết quả khảo sát và repo để đề xuất các chặng, package cần đổi, gợi ý xử lý. Mất 2–5 phút. Bạn cũng có thể tự viết (mục “Sửa trực tiếp” cuối trang).",
-        body: `<button class="btn primary" data-act="draft" ${busy ? "disabled" : ""}>Cho agent soạn kế hoạch</button>`,
-        doneBody: `<button class="btn sm" data-act="draft" ${busy ? "disabled" : ""}>Cho agent soạn lại / cải thiện</button>` },
+        body: `<button class="btn primary" data-act="draft" ${busy ? "disabled data-busy" : ""}>Cho agent soạn kế hoạch</button>`,
+        doneBody: `<button class="btn sm" data-act="draft" ${busy ? "disabled data-busy" : ""}>Cho agent soạn lại / cải thiện</button>` },
       { done: T.t2, title: "2. Sửa hết lỗi kiểm tra", desc: "Harness kiểm tra kế hoạch có chạy được không (mốc bắt đầu, package, cấu hình…).",
         body: `${T.hard.length ? `<div class="callout bad"><div class="txt"><b class="t">${T.hard.length} lỗi cần sửa</b>${T.hard.map((e) => `<span>• ${esc(e)}</span>`).join("")}</div></div>
-            <div class="actions"><button class="btn primary" data-act="draft" ${busy ? "disabled" : ""}>Cho agent sửa lỗi</button><button class="btn" data-act="editToml">Tự sửa</button></div>` : ""}
+            <div class="actions"><button class="btn primary" data-act="draft" ${busy ? "disabled data-busy" : ""}>Cho agent sửa lỗi</button><button class="btn" data-act="editToml">Tự sửa</button></div>` : ""}
           ${T.waiting.length ? `<div class="callout warn"><div class="txt"><b class="t">${T.waiting.length} lỗi sẽ tự hết sau bước Test đối chiếu</b>${T.waiting.map((e) => `<span>• ${esc(e)}</span>`).join("")}
             <span>Làm xong mục “Lưu vào git và đánh dấu điểm bắt đầu” — kế hoạch tự cập nhật mốc.</span></div><a class="btn" href="${P(name)}/safety">Tới Test đối chiếu</a></div>` : ""}` },
       { done: T.t3, title: "3. Xem lại và duyệt", desc: "Xem các chặng bên dưới. Duyệt xong mới chạy được. Nếu sau đó sửa kế hoạch thì cần duyệt lại.",
@@ -601,7 +636,7 @@ function pageRunList(rid, name, d) {
     <div class="sub">Harness tạo một bản sao của repo rồi chạy lần lượt từng chặng. Chặng nào qua hết các bước kiểm tra sẽ được commit riêng. Có thể đóng trình duyệt — việc vẫn chạy.</div></div></div>
     ${active ? `<div class="callout info"><div class="txt"><b>Đang có lần chạy: ${esc(active.run_id)}</b></div><a class="btn primary" href="${P(name)}/run/${esc(active.run_id)}">Xem tiến độ →</a></div>` : ""}
     <section class="panel"><h2>Kiểm tra trước khi chạy</h2><div class="checks">
-      ${[[sT.done, "Test đối chiếu đã xong", "safety", false],
+      ${[[sT.done && !sT.skipped, sT.skipped ? "Test đối chiếu: đã bỏ qua — không so được hành vi với bản gốc" : "Test đối chiếu đã xong", "safety", false],
          [pT.t3, "Kế hoạch đã được duyệt", "plan", true],
          [doctor && doctor.docker_running, "Docker đang chạy", null, true]].map(([ok, t, k, block]) =>
         `<div class="c"><b style="color:${ok ? "var(--ok)" : block ? "var(--bad)" : "var(--warn-ink)"}">${ok ? "✓" : "✗"}</b><span>${esc(t)}${!ok && k ? ` — <a href="${P(name)}/${k}">làm ngay</a>` : ""}${!ok && !k ? " — mở Docker Desktop rồi tải lại trang" : ""}</span></div>`).join("")}</div></section>
@@ -634,7 +669,7 @@ function pageRunList(rid, name, d) {
 
 const notes = {};
 async function pageRun(rid, name, runId) {
-  let st = null, agentEv = [], showLog = false, detail = null;
+  let st = null, agentEv = [], showLog = false, detail = null, stopping = false, lastOpts = [];
   const draw = () => {
     const running = st.state === "running" || st.state === "starting";
     const hopsBy = Object.fromEntries((st.hops || []).map((h) => [h.name, h]));
@@ -645,10 +680,12 @@ async function pageRun(rid, name, runId) {
     const detGates = detail && (detail.hops || []).find((h) => h.name === st.current_hop);
     const gateDetail = (n) => ((detGates && detGates.gates) || []).find((g) => g.name === n);
     const curStep = STEPLBL[cur.step] || cur.step || "";
+    const opts = (cur.agent && (cur.agent.options || []).length) ? cur.agent.options : ((st.advice && st.advice.options) || []);
+    lastOpts = opts;
     main.innerHTML = `<div class="head"><div><div style="display:flex;gap:10px;align-items:center"><h1>Nâng cấp</h1>${badge(RUNSTATE, st.state)}</div>
       <div class="sub">Lần chạy <span class="mono">${esc(runId)}</span> · từ mốc <span class="mono">${esc(st.start_ref || "")}</span>${st.options && st.options.agent === "none" ? " · không dùng agent" : ""}</div></div>
       <div class="actions"><a class="btn sm" href="${P(name)}/run">← Các lần chạy</a><button class="btn sm" data-act="open" data-path="${esc(st.workspace || "")}" title="Bản sao của repo mà harness đang nâng cấp">Mở bản sao trong Finder</button><button class="btn sm" data-act="openCode" data-path="${esc(st.workspace || "")}">Mở bằng VS Code</button>
-      ${running ? `<button class="btn danger sm" data-act="stop">Dừng</button>` : ""}</div></div>
+      ${running ? `<button class="btn danger sm" data-act="stop" ${stopping ? "disabled data-busy" : ""}>${stopping ? "Đang dừng…" : "Dừng"}</button>` : ""}</div></div>
     <ol class="timeline">${order.map((n, i) => { const h = hopsBy[n]; const s = h ? h.status : "";
       const skipped = !h && st.selected_hops && !st.selected_hops.includes(n);
       const cls = s === "passed" || s === "fixed_by_agent" ? "ok" : s === "skipped_insecure" ? "skip" : n === st.current_hop && running ? "cur" : ["needs_human", "needs_agent", "error"].includes(s) ? "bad" : "";
@@ -667,20 +704,12 @@ async function pageRun(rid, name, runId) {
       <div class="actions"><button class="btn warn" data-act="approve" data-id="${esc(a.id)}" data-v="1">Chấp nhận</button><button class="btn" data-act="approve" data-id="${esc(a.id)}" data-v="0">Từ chối — đây là lỗi thật</button></div></section>`).join("")}
     ${st.state === "done" ? `<div class="callout ok"><div class="txt"><b>Nâng cấp hoàn tất — tất cả chặng đã qua mọi bước kiểm tra và được commit.</b><span>Kết quả nằm trong bản sao làm việc (mỗi chặng một commit + tag hop-*). Bước tiếp: soạn báo cáo.</span></div><a class="btn primary" href="${P(name)}/report/${esc(runId)}">Tiếp: Báo cáo →</a></div>` : ""}
     ${st.state === "stopped" ? `<div class="callout info"><div class="txt"><b>Đã dừng theo yêu cầu.</b><span>Bản sao làm việc giữ nguyên. Bấm Chạy tiếp để làm tiếp chặng đang dở.</span></div><button class="btn primary" data-act="resume">Chạy tiếp</button></div>` : ""}
-    ${["needs_human", "needs_agent", "error"].includes(st.state) ? `<section class="panel attention"><h2>${st.state === "needs_agent" ? "Có bước kiểm tra không đạt — lần chạy này đang tắt agent" : st.state === "error" ? "Lần chạy gặp lỗi" : "Agent chưa sửa được — cần bạn xử lý"}</h2>
-      <div style="font-size:14px">${esc(st.message || "")}. Xem bước nào “Không đạt” ở khung bên dưới (bấm “Xem chi tiết lỗi”).</div>
-      <div class="lbl-sm">Chọn một cách</div>
-      <ol class="opts">
-        ${st.state === "needs_agent" ? `<li><b>Cho agent sửa</b> — chạy tiếp chặng này với agent bật. <button class="btn primary sm" data-act="resumeAgent">Chạy tiếp với agent</button></li>` :
-          `<li><b>Cho agent thử lại</b> với hạn mức cao hơn: <input id="rmc" type="number" step="1" value="${esc(((st.options || {}).max_cost || 5) * 2)}" style="width:80px;min-height:32px"> USD quy đổi <button class="btn primary sm" data-act="resume">Chạy tiếp</button></li>`}
-        <li><b>Tự sửa rồi chạy tiếp</b> — mở bản sao làm việc, sửa code (không sửa thư mục test), lưu file, rồi bấm nút bên dưới. Harness bỏ qua phần đã làm, chỉ chạy lại các bước kiểm tra.
-          <div class="actions" style="margin-top:6px"><button class="btn sm" data-act="openCode" data-path="${esc(st.workspace || "")}">Mở bằng VS Code</button><button class="btn sm" data-act="resume">Tôi đã sửa — chạy tiếp</button></div></li>
-        <li><b>Dừng lại</b> — xem báo cáo kỹ thuật để quyết định sau. <a class="btn sm" href="${P(name)}/report/${esc(runId)}">Xem báo cáo</a></li></ol></section>` : ""}
+    ${["needs_human", "needs_agent", "error"].includes(st.state) ? decidePanel(st, cur, name, runId, opts) : ""}
     <div class="row">
       <div style="display:flex;flex-direction:column;gap:16px;flex:1 1 320px">
         <section class="panel"><h2>Các bước kiểm tra · chặng ${esc(st.current_hop || "")}</h2>
           ${(cur.gates || []).length ? cur.gates.map((g) => { const G = GATES[g.name] || [g.name, ""]; const dd = gateDetail(g.name);
-            return `<div class="gate ${g.ok ? "ok" : "bad"}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(G[0])}</b><span class="badge ${g.ok ? "b-ok" : "b-bad"}">${g.ok ? "Đạt" : "Không đạt"}</span></div>
+            return `<div class="gate ${g.ok ? "ok" : "bad"}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(G[0])}</b><span class="badge ${g.waived ? "b-maj" : g.ok ? "b-ok" : "b-bad"}">${g.waived ? "Bỏ qua (chấp nhận rủi ro)" : g.ok ? "Đạt" : "Không đạt"}</span></div>
               <div class="muted" style="font-size:12px">${esc(G[1])}</div><div style="font-size:13px">${esc(g.summary)}</div>
               ${!g.ok && dd && dd.details ? `<details><summary>Xem chi tiết lỗi</summary><pre class="code">${esc(dd.details)}</pre></details>` : ""}</div>`; }).join("")
             : `<div class="muted" style="font-size:13px">Chưa chạy bước kiểm tra nào ở chặng này.</div>`}</section>
@@ -710,15 +739,61 @@ async function pageRun(rid, name, runId) {
   handlers = {
     ...openHandlers,
     tab: (b) => { showLog = b.dataset.v === "1"; draw(); },
-    stop: async () => { if (confirm("Dừng lần chạy? Bản sao làm việc giữ nguyên, có thể chạy tiếp sau.")) { await post(`/api/runs/${runId}/stop`); toast("Đã gửi lệnh dừng"); } },
+    stop: async () => {
+      if (!confirm("Dừng lần chạy? Bản sao làm việc giữ nguyên, có thể chạy tiếp sau.")) return;
+      await post(`/api/runs/${runId}/stop`); stopping = true; toast("Đã gửi lệnh dừng — chờ dừng hẳn"); draw();
+    },
     resume: () => doResume($("#rmc") ? { max_cost: +$("#rmc").value } : {}),
     resumeAgent: () => doResume({ agent: "claude-code" }),
+    pickOption: (b) => {
+      const o = lastOpts[+b.dataset.i]; if (!o) return;
+      if (o.kind === "waive") {
+        (o.gates || []).forEach((g) => { const cb = main.querySelector(`input[data-waive="${g}"]`); if (cb) cb.checked = true; });
+        const r = $("#wreason"); if (r) r.value = `${o.title}${o.risk ? " — rủi ro: " + o.risk : ""}`;
+        $("#waivebox")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else {
+        const t = $("#dinstr"); if (t) { t.value = o.instruction || `${o.title}\n${o.detail || ""}`; t.focus(); }
+        $("#instrbox")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      toast("Đã điền phương án — xem lại rồi bấm nút bên dưới để chạy tiếp");
+    },
+    advise: async () => {
+      const j = await post(`/api/runs/${encodeURIComponent(runId)}/advise`, { hop: st.current_hop });
+      await refresh(0); draw(); waitAdvise(j.id);
+    },
+    resumeInstr: async () => {
+      const text = ($("#dinstr")?.value || "").trim();
+      if (!text) return toast("Nhập chỉ dẫn cho agent (hoặc chọn một phương án)", true);
+      const mc = +($("#dmc")?.value || 0) || undefined;
+      await post(`/api/runs/${encodeURIComponent(runId)}/decide`, { hop: st.current_hop, instruction: text, agent: "claude-code", max_cost: mc });
+      toast("Đã giao chỉ dẫn — agent đang làm tiếp"); await refresh(0); draw(); loop();
+    },
+    resumeWaive: async () => {
+      const gates = [...main.querySelectorAll("input[data-waive]")].filter((x) => x.checked).map((x) => x.dataset.waive);
+      const reason = ($("#wreason")?.value || "").trim();
+      if (!gates.length) return toast("Chọn ít nhất một bước kiểm tra để bỏ qua", true);
+      if (!reason) return toast("Ghi lý do bỏ qua — lý do sẽ đưa vào báo cáo cho khách", true);
+      const risks = gates.map((g) => `• ${(GATES[g] || [g])[0]}: ${(GATE_RISK[g] || ["", ""])[1]}`).join("\n");
+      if (!confirm(`Bỏ qua ở chặng ${st.current_hop}:\n${risks}\n\nChặng sẽ được commit dù các bước này không đạt. Rủi ro được ghi vào báo cáo cho khách. Tiếp tục?`)) return;
+      await post(`/api/runs/${encodeURIComponent(runId)}/decide`, { hop: st.current_hop, waive: gates.map((g) => ({ gate: g, reason })) });
+      toast("Đã ghi quyết định — đang chạy tiếp"); await refresh(0); draw(); loop();
+    },
     approve: async (b) => {
       const ok = b.dataset.v === "1";
       if (ok && !confirm("Chấp nhận khác biệt này? Nó sẽ được ghi nhận và đưa vào báo cáo cho khách.")) return;
       try { await post(`/api/runs/${runId}/approve`, { approval_id: b.dataset.id, approve: ok, note: notes[b.dataset.id] || "" }); toast(ok ? "Đã chấp nhận" : "Đã từ chối"); await refresh(0); draw(); }
       catch (e) { toast(e.message, true); }
     },
+  };
+  const waitAdvise = async (jobId) => {
+    while (alive(rid)) {
+      await sleep(2500);
+      let j; try { j = await api(`/api/jobs/${encodeURIComponent(jobId)}`); } catch (e) { return; }
+      if (j.state !== "running") {
+        if (j.state === "error") toast(j.error || "Agent phân tích không thành công", true);
+        await refresh(0); if (alive(rid)) draw(); return;
+      }
+    }
   };
   let looping = false;
   const loop = async () => {
@@ -739,7 +814,57 @@ async function pageRun(rid, name, runId) {
   await refresh(0);
   if (!alive(rid)) return;
   draw();
+  if (st.advise_job) waitAdvise(st.advise_job);
   loop();
+}
+
+function decidePanel(st, cur, name, runId, opts) {
+  const hop = st.current_hop || "";
+  const failing = (cur.gates || []).filter((g) => !g.ok && !g.waived);
+  const dec = st.decisions || {};
+  const prevInstr = (dec.instructions || {})[hop] || "";
+  const prevWaive = ((dec.waivers || {})[hop] || []).map((w) => w.gate);
+  const fromAdvice = !(cur.agent && (cur.agent.options || []).length) && st.advice;
+  if (st.state === "error") {
+    return `<section class="panel attention"><h2>Lần chạy gặp lỗi</h2><div style="font-size:14px">${esc(st.message || "")}</div>
+      <div class="actions"><button class="btn primary" data-act="resume">Chạy tiếp</button><a class="btn" href="${P(name)}/report/${esc(runId)}">Xem báo cáo kỹ thuật</a></div></section>`;
+  }
+  const optCards = opts.length ? opts.map((o, i) => `<div class="opt"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <b>${esc(o.title)}</b><span class="badge ${RISK_BADGE[o.risk_level] || "b-gray"}">Rủi ro: ${esc(o.risk_level || "?")}</span></div>
+      ${o.detail ? `<div style="font-size:13px">${esc(o.detail)}</div>` : ""}
+      ${o.risk ? `<div class="muted" style="font-size:13px">⚠ ${esc(o.risk)}</div>` : ""}
+      <div><button class="btn sm ${o.kind === "waive" ? "warn-outline" : "primary"}" data-act="pickOption" data-i="${i}">${o.kind === "waive" ? "Chọn: bỏ qua bước kiểm tra" : "Chọn phương án này"}</button></div></div>`).join("")
+    : `<div class="muted" style="font-size:14px">Agent chưa đưa ra phương án (thường do hết lượt / hạn mức).</div>`;
+  return `<section class="panel attention" id="decide">
+    <h2>Chặng ${esc(hop)} chưa đạt — chọn cách để tiếp tục</h2>
+    <div style="font-size:14px">${st.state === "needs_agent" ? "Lần chạy này đang tắt agent." : "Agent chưa tự sửa được."}
+      Bước không đạt: ${failing.length ? failing.map((g) => `<span class="badge b-bad">${esc((GATES[g.name] || [g.name])[0])}</span>`).join(" ") : "(xem log)"}
+      — mỗi cách dưới đây đều cho chạy tiếp, bạn quyết định dựa trên rủi ro.</div>
+
+    <div class="lbl-sm">1. Phương án ${fromAdvice ? "agent phân tích đề xuất" : "agent đề xuất"}</div>
+    ${fromAdvice && st.advice.analysis ? `<details><summary>Phân tích của agent</summary><div class="md" style="font-size:13px">${md(st.advice.analysis)}</div></details>` : ""}
+    <div class="opts-grid">${optCards}</div>
+    <div class="actions"><button class="btn sm" data-act="advise" ${st.advise_job ? "disabled data-busy" : ""}>${st.advise_job ? "Agent đang phân tích…" : opts.length ? "Nhờ agent phân tích lại" : "Nhờ agent phân tích và đề xuất phương án"}</button>
+      <span class="muted" style="font-size:12px">Agent chỉ đọc code, không sửa — mất 1–3 phút.</span></div>
+
+    <div class="lbl-sm" id="instrbox">2. Giao chỉ dẫn cho agent rồi chạy tiếp</div>
+    <textarea id="dinstr" rows="4" style="min-height:96px;font-family:inherit" placeholder="Ví dụ: Thay package X bằng Y theo UPGRADING.md; nếu test khác ở trang /reports do định dạng ngày thì đề xuất chấp nhận khác biệt…">${esc(prevInstr)}</textarea>
+    <div class="actions"><label class="f" style="flex-direction:row;align-items:center;gap:6px">Hạn mức chặng này <input id="dmc" type="number" step="1" value="${esc(((st.options || {}).max_cost || 5) * 2)}" style="width:80px;min-height:34px"> USD quy đổi</label>
+      <button class="btn primary" data-act="resumeInstr">Giao agent và chạy tiếp</button></div>
+
+    <div class="lbl-sm" id="waivebox">3. Chấp nhận rủi ro: bỏ qua bước kiểm tra không đạt ở chặng này</div>
+    ${failing.length ? `<div class="list" style="border:1px solid var(--line2);border-radius:8px">${failing.map((g) => { const R = GATE_RISK[g.name] || ["?", ""];
+      return `<label class="it" style="cursor:pointer"><input type="checkbox" data-waive="${esc(g.name)}" ${prevWaive.includes(g.name) ? "checked" : ""} style="width:18px;height:18px;margin-top:2px">
+        <span><b>${esc((GATES[g.name] || [g.name])[0])}</b> <span class="badge ${RISK_BADGE[R[0]] || "b-gray"}">rủi ro ${esc(R[0])}</span><br><span style="font-size:13px">${esc(R[1])}</span></span></label>`; }).join("")}</div>
+      <input id="wreason" type="text" placeholder="Lý do (bắt buộc, đưa vào báo cáo cho khách) — vd: package X chưa có bản vá, khách đồng ý theo dõi">
+      <div class="actions"><button class="btn warn-outline" data-act="resumeWaive">Bỏ qua các bước đã chọn và chạy tiếp</button></div>`
+      : `<div class="muted" style="font-size:13px">Không xác định được bước nào không đạt — dùng cách 2 hoặc 4.</div>`}
+
+    <div class="lbl-sm">4. Tự sửa rồi chạy tiếp</div>
+    <div style="font-size:14px">Mở bản sao làm việc, sửa code (không sửa thư mục test), lưu file, rồi bấm nút. Harness chỉ chạy lại các bước kiểm tra.</div>
+    <div class="actions"><button class="btn sm" data-act="openCode" data-path="${esc(st.workspace || "")}">Mở bằng VS Code</button><button class="btn sm" data-act="resume">Tôi đã sửa — chạy tiếp</button>
+      <a class="btn sm ghost" href="${P(name)}/report/${esc(runId)}">Xem báo cáo kỹ thuật</a></div>
+  </section>`;
 }
 
 /* ------------------------------------------------------------------ bước 5: báo cáo */
@@ -766,7 +891,7 @@ async function pageReport(rid, name, d, runId) {
       { done: !!cust, title: "2. Soạn báo cáo cho khách", always: true,
         desc: "Agent đọc báo cáo kỹ thuật, các phát hiện và thay đổi code để soạn. Không bịa số liệu — thiếu sẽ ghi [cần bổ sung]. Mất 1–3 phút.",
         body: `<div class="actions"><div class="seg"><button class="${reportLang === "vi" ? "on" : ""}" data-act="lang" data-v="vi">Tiếng Việt</button><button class="${reportLang === "ja" ? "on" : ""}" data-act="lang" data-v="ja">日本語</button></div>
-          <button class="btn ${cust ? "" : "primary"}" data-act="gen" ${busy ? "disabled" : ""}>${cust ? "Soạn lại" : "Cho agent soạn báo cáo"}</button></div>` },
+          <button class="btn ${cust ? "" : "primary"}" data-act="gen" ${busy ? "disabled data-busy" : ""}>${cust ? "Soạn lại" : "Cho agent soạn báo cáo"}</button></div>` },
       { done: false, title: "3. Đọc duyệt rồi gửi khách", desc: "Đọc kỹ, sửa nếu cần (mở file bằng VS Code), rồi tải về hoặc copy.",
         body: cust ? `<div class="actions"><button class="btn" data-act="openCode" data-path="${esc(cust.path)}">Mở bằng VS Code để sửa</button><button class="btn" data-act="download">Tải file .md</button><button class="btn" data-act="copy">Copy nội dung</button></div>` : "" },
     ])}
@@ -779,13 +904,16 @@ async function pageReport(rid, name, d, runId) {
     <div class="row">
       <section class="panel"><h2>Phát hiện của agent</h2>${rj.findings.length ? Object.keys(kinds).map((k) => { const f = rj.findings.filter((x) => x.kind === k); return f.length ? `<div><b style="font-size:13px">${kinds[k]}</b>${f.map((x) => `<div style="font-size:14px">• ${esc(x.text)}</div>`).join("")}</div>` : ""; }).join("") : `<div class="muted">Không có.</div>`}</section>
       <section class="panel"><h2>Khác biệt đã chấp nhận</h2>${(rj.accepted_diffs || []).length ? rj.accepted_diffs.map((a) => `<div style="font-size:14px">• <span class="mono">${esc(a.hop)}</span>: ${esc(a.reason)}</div>`).join("") : `<div class="muted">Không có.</div>`}</section></div>
+    <section class="panel" id="deliver"><h2>Đưa kết quả về repo của bạn</h2><div class="muted" style="font-size:13px">Đang đọc thông tin git…</div></section>
     <details class="panel"><summary>Báo cáo kỹ thuật đầy đủ</summary><div class="md">${md(r.report_md || "")}</div></details>`;
   $("#runsel").addEventListener("change", (e) => (location.hash = `${P(name)}/report/${e.target.value}`));
+  loadDeliver(rid, runId);
   handlers = {
     ...openHandlers,
     lang: (b) => { reportLang = b.dataset.v; pageReport(rid, name, d, runId); },
     gen: () => startJob(`/api/runs/${runId}/customer-report`, { lang: reportLang }, rid, () => route()),
     copy: () => { navigator.clipboard && navigator.clipboard.writeText(cust.text); toast("Đã copy"); },
+    ...deliverHandlers(rid, runId),
     download: () => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([cust.text], { type: "text/markdown" }));
@@ -793,6 +921,85 @@ async function pageReport(rid, name, d, runId) {
     },
   };
   resumeRunningJob(d, ["report"], rid, () => route());
+}
+
+/* ------------------------------------------------------------------ đưa kết quả về repo (không push) */
+const DELIVER_CHECKS = [
+  ["diff", "Đã đọc lại các thay đổi code (nhất là phần agent sửa) và các khác biệt đã chấp nhận"],
+  ["tested", "Đã chạy thử bản nâng cấp (trên máy hoặc staging) và kiểm thử các luồng nghiệp vụ chính"],
+  ["deploy", "Đã xử lý các mục “Cần làm khi triển khai” trong báo cáo (biến .env mới, PHP trên server…)"],
+];
+function deliverChecks(runId) {
+  try { return JSON.parse(localStorage.getItem("tms-deliver:" + runId) || "{}"); } catch (e) { return {}; }
+}
+function saveDeliverChecks(runId, v) { try { localStorage.setItem("tms-deliver:" + runId, JSON.stringify(v)); } catch (e) { /* trình duyệt chặn lưu */ } }
+
+const codeBlock = (id, text) => `<div class="cmd"><pre class="code" id="${id}">${esc(text)}</pre><button class="btn sm" data-act="copyCmd" data-id="${id}">Copy</button></div>`;
+
+async function loadDeliver(rid, runId, base) {
+  const box = document.getElementById("deliver");
+  if (!box) return;
+  let d;
+  try { d = await api(`/api/runs/${encodeURIComponent(runId)}/deliver${base ? "?base=" + encodeURIComponent(base) : ""}`); }
+  catch (e) { box.innerHTML = `<h2>Đưa kết quả về repo của bạn</h2><div class="callout bad">${esc(e.message)}</div>`; return; }
+  if (!alive(rid)) return;
+  box._data = d;
+  const head = `<h2>Đưa kết quả về repo của bạn</h2>
+    <div class="muted" style="font-size:13px">Tạo một nhánh mới trong repo của bạn chứa các commit nâng cấp. Không đụng tới nhánh hay file đang mở. <b>Không tự push</b> — bạn tự đẩy lên và mở Pull Request.</div>`;
+  if (!d.ok) { box.innerHTML = head + `<div class="callout bad">${esc(d.error || "Không đọc được thông tin git")}</div>`; return; }
+  const checks = deliverChecks(runId);
+  const auto = [[d.run_state === "done", "Lần chạy đã hoàn tất (mọi chặng qua đủ các bước kiểm tra)"],
+                [Object.keys(d.customer_reports).length > 0, "Đã soạn báo cáo cho khách (dùng làm nội dung Pull Request)"]];
+  const allChecked = DELIVER_CHECKS.every(([k]) => checks[k]);
+  const canCreate = d.run_state === "done" && allChecked && !d.delivered;
+  const baseSel = (d.delivered && d.delivered.base) || base || d.base_default;
+  box.innerHTML = head + `
+    <div class="lbl-sm" style="margin-top:6px">Trước khi đưa về</div>
+    <div class="checks">${auto.map(([ok, t]) => `<div class="c"><b style="color:${ok ? "var(--ok)" : "var(--warn-ink)"}">${ok ? "✓" : "!"}</b><span>${esc(t)}</span></div>`).join("")}
+      ${DELIVER_CHECKS.map(([k, t]) => `<label class="c" style="cursor:pointer"><input type="checkbox" data-dcheck="${k}" ${checks[k] ? "checked" : ""} style="width:16px;height:16px;margin:2px 0 0"><span>${esc(t)}${k === "deploy" && d.deploy_findings.length ? ` (${d.deploy_findings.length} mục)` : ""}</span></label>`).join("")}</div>
+    <div class="grid g2" style="margin-top:6px">
+      <div class="kv"><span>Repo của bạn</span><span>${esc(d.target_repo)}</span></div>
+      <div class="kv"><span>Remote</span><span>${esc(d.target_remote || "(không có)")}</span></div>
+      <div class="kv"><span>Nhánh đang mở</span><span>${esc(d.target_branch)}${d.target_dirty ? " · có thay đổi chưa commit (không bị ảnh hưởng)" : ""}</span></div>
+      <div class="kv"><span>Thay đổi code</span><span>${esc(d.shortstat || "—")}</span></div></div>
+    <details><summary>${d.harness_commits.length} commit nâng cấp sẽ đưa về</summary><pre class="code">${esc(d.harness_commits.map((c) => `${c.sha}  ${c.subject}`).join("\n"))}</pre></details>
+    ${d.extra_commits.length ? `<div class="callout warn"><div class="txt"><b class="t">Kèm ${d.extra_commits.length} commit bộ test đối chiếu chưa có trên remote</b>
+      <span>Nhánh mới chứa cả các commit này (bộ test + kết quả mẫu). Nên giữ lại làm test hồi quy; nếu khách không muốn có trong repo, cần tách ra trước khi push.</span>
+      <span class="mono" style="font-size:12px">${d.extra_commits.map((c) => esc(`${c.sha} ${c.subject}`)).join("<br>")}</span></div></div>` : ""}
+    ${d.delivered ? `<div class="callout ok"><div class="txt"><b>Đã tạo nhánh <span class="mono">${esc(d.delivered.branch)}</span> (${esc(d.delivered.head)}) lúc ${esc((d.delivered.at || "").replace("T", " "))}</b>
+        <span>Việc tiếp theo do bạn làm: chạy thử trên nhánh, đẩy lên, mở Pull Request.</span></div></div>` : `
+    <div class="grid g2">
+      <label class="f">Tên nhánh mới<input id="dbranch" type="text" class="mono" value="${esc(d.suggest_branch)}"></label>
+      <label class="f">Nhánh đích của Pull Request<select id="dbase">${[...new Set([d.base_default, ...d.remote_branches])].map((b) => `<option ${b === baseSel ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label></div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input id="dreset" type="checkbox" checked> Đổi tác giả các commit nâng cấp thành <span class="mono">${esc(d.git_user)}</span> (thay cho upgrade-harness)</label>
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input id="dstrip" type="checkbox"> Bỏ dòng “Co-Authored-By: Claude” trong message commit (nếu quy định với khách không ghi nhận AI)</label>
+    <div class="actions"><button class="btn primary" data-act="deliverCreate" ${canCreate ? "" : "disabled"}>Tạo nhánh trong repo</button>
+      <span class="muted" style="font-size:13px">${d.run_state !== "done" ? "Lần chạy chưa hoàn tất." : allChecked ? "" : "Tích đủ các mục “Trước khi đưa về” để tạo nhánh."}</span></div>`}
+    ${d.commands ? `<div class="lbl-sm" style="margin-top:6px">${d.delivered ? "Lệnh tiếp theo" : "Sau khi tạo nhánh, các lệnh tiếp theo"}</div>
+      <div style="font-size:13px">1. Chạy thử trên nhánh mới</div>${codeBlock("cmd-test", d.commands.test)}
+      <div style="font-size:13px">2. Đẩy nhánh lên remote</div>${codeBlock("cmd-push", d.commands.push)}
+      <div style="font-size:13px">3. Mở Pull Request (cần GitHub CLI <span class="mono">gh</span>)${Object.keys(d.customer_reports).length ? " — dùng báo cáo cho khách làm nội dung" : ""}</div>${codeBlock("cmd-pr", d.commands.pr)}
+      <div class="actions">${d.commands.compare_url ? `<a class="btn" href="${esc(d.commands.compare_url)}" target="_blank" rel="noopener">Mở trang tạo Pull Request trên GitHub ↗</a>` : ""}
+        <button class="btn" data-act="openCode" data-path="${esc(d.target_repo)}">Mở repo bằng VS Code</button></div>` : ""}`;
+  box.querySelectorAll("input[data-dcheck]").forEach((cb) => cb.addEventListener("change", () => {
+    const v = deliverChecks(runId); v[cb.dataset.dcheck] = cb.checked; saveDeliverChecks(runId, v); loadDeliver(rid, runId, $("#dbase")?.value);
+  }));
+  const sel = $("#dbase"); if (sel) sel.addEventListener("change", () => loadDeliver(rid, runId, sel.value));
+}
+
+function deliverHandlers(rid, runId) {
+  return {
+    copyCmd: (b) => { const t = document.getElementById(b.dataset.id)?.textContent || ""; navigator.clipboard && navigator.clipboard.writeText(t); toast("Đã copy lệnh"); },
+    deliverCreate: async () => {
+      const d = document.getElementById("deliver")._data;
+      const branch = $("#dbranch").value.trim(), base = $("#dbase").value;
+      const reset = $("#dreset").checked, strip = $("#dstrip").checked;
+      if (!confirm(`Tạo nhánh "${branch}" trong\n${d.target_repo}\n\n• ${d.harness_commits.length} commit nâng cấp${d.extra_commits.length ? ` + ${d.extra_commits.length} commit bộ test` : ""}\n${reset ? "• đổi tác giả thành " + d.git_user + "\n" : ""}${strip ? "• bỏ dòng Co-Authored-By: Claude\n" : ""}\nKhông đụng nhánh/file đang mở, KHÔNG push. Tiếp tục?`)) return;
+      const r = await post(`/api/runs/${encodeURIComponent(runId)}/deliver`, { branch, base, reset_author: reset, strip_coauthor: strip });
+      toast(`Đã tạo nhánh ${r.branch} (${r.head})`);
+      await loadDeliver(rid, runId, base);
+    },
+  };
 }
 
 /* ------------------------------------------------------------------ router */
@@ -821,15 +1028,29 @@ async function route() {
   }
 }
 
+function setBusy(b, on) {
+  if (!b || !b.isConnected) return;
+  b.disabled = on;
+  if (on) b.setAttribute("data-busy", ""); else b.removeAttribute("data-busy");
+  b.setAttribute("aria-busy", on ? "true" : "false");
+}
+function runBusy(b, fn) {
+  let r;
+  try { r = fn(b); } catch (err) { toast(err.message, true); return; }
+  if (r && typeof r.then === "function") {
+    setBusy(b, true);
+    r.catch((err) => toast(err.message, true)).finally(() => setBusy(b, false));
+  }
+}
 main.addEventListener("click", (e) => {
   const scan = e.target.closest(".fblist [data-path]");
-  if (scan && handlers.pickScan) { e.preventDefault(); return handlers.pickScan(scan); }
+  if (scan && handlers.pickScan) { e.preventDefault(); return runBusy(scan, handlers.pickScan); }
   const b = e.target.closest("[data-act]");
-  if (!b || !main.contains(b)) return;
-  if (b.dataset.act === "cancelJob") { post(`/api/jobs/${b.dataset.id}/cancel`).then(() => toast("Đã gửi lệnh huỷ")); return; }
+  if (!b || !main.contains(b) || b.hasAttribute("data-busy") || b.disabled) return;
+  if (b.dataset.act === "cancelJob") { e.preventDefault(); return runBusy(b, () => post(`/api/jobs/${b.dataset.id}/cancel`).then(() => toast("Đã gửi lệnh huỷ"))); }
   if (b.dataset.act === "closeJob") { b.closest(".job")?.remove(); return; }
   const fn = handlers[b.dataset.act];
-  if (fn) { e.preventDefault(); fn(b); }
+  if (fn) { e.preventDefault(); runBusy(b, fn); }
 });
 document.addEventListener("click", (e) => { const s = $("#sugg"); if (s && !e.target.closest(".pathbox")) s.hidden = true; });
 window.addEventListener("hashchange", route);

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .pipeline import ALL_GATES, Plan
 
-SUPPORTED_PHP = {"8.0", "8.1", "8.2", "8.3", "8.4", "8.5"}
+SUPPORTED_PHP = {"7.2", "7.3", "7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5"}
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -31,9 +31,10 @@ def validate_plan(path: Path) -> dict:
         if _git(plan.source, "rev-parse", "--verify", "-q", f"{plan.start_ref}^{{commit}}").returncode != 0:
             errors.append(f"start_ref '{plan.start_ref}' không tồn tại trong {plan.source}")
         else:
-            for label, rel in (("characterization_dir", plan.gate_cfg.characterization_dir),
-                               ("golden_dir", plan.gate_cfg.golden_dir),
-                               ("accepted_diffs_file", plan.accepted_diffs_file)):
+            checks = (("characterization_dir", plan.gate_cfg.characterization_dir),
+                      ("golden_dir", plan.gate_cfg.golden_dir),
+                      ("accepted_diffs_file", plan.accepted_diffs_file)) if plan.characterization else ()
+            for label, rel in checks:
                 if _git(plan.source, "cat-file", "-e", f"{plan.start_ref}:{rel}").returncode != 0:
                     errors.append(f"{label} '{rel}' không có ở ref {plan.start_ref} — chạy bước lưới an toàn và commit trước")
             if _git(plan.source, "cat-file", "-e", f"{plan.start_ref}:composer.lock").returncode != 0:
@@ -60,11 +61,13 @@ def validate_plan(path: Path) -> dict:
             errors.append(f"hop {h.name}: không thấy cấu hình Rector {plan.tools_dir / 'rector' / h.rector}")
         if "smoke" in h.gates and not plan.gate_cfg.smoke_pages:
             warnings.append(f"hop {h.name}: có gate smoke nhưng smoke_pages rỗng (chỉ kiểm tra /login)")
-        if "characterization" not in h.gates:
+        if "characterization" not in h.gates and plan.characterization:
             warnings.append(f"hop {h.name}: không có gate characterization — không kiểm được hành vi nghiệp vụ")
         if not h.hints and h.name != names[0]:
             warnings.append(f"hop {h.name}: chưa có hints cho agent")
-    if plan.hops and plan.hops[0].gates != ["boot", "characterization"]:
+    if not plan.characterization:
+        warnings.append("Đã bỏ qua test đối chiếu (characterization = false): không kiểm được thay đổi hành vi nghiệp vụ")
+    elif plan.hops and plan.hops[0].gates != ["boot", "characterization"]:
         warnings.append("Nên có hop đầu tiên 'baseline' (gates = boot, characterization) để xác nhận lưới an toàn xanh trên bản gốc")
 
     return {

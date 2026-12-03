@@ -90,6 +90,7 @@ class Plan:
     path: Path | None = None
     bundled_tools: bool = False
     skip_insecure: bool = True                       # bỏ qua chặng mà Composer từ chối cài framework vì lỗ hổng chưa vá
+    characterization: bool = True                    # false = người dùng bỏ qua test đối chiếu → bỏ gate characterization
     framework_packages: list[str] = field(default_factory=lambda: ["laravel/framework"])     # tools_dir mặc định (~/.tms-upgrade/tools) → harness tự cài Rector
 
     @classmethod
@@ -107,9 +108,11 @@ class Plan:
             gate_cfg=GateConfig(characterization_dir=g["characterization_dir"], golden_dir=g["golden_dir"],
                                 compile_commands=g.get("compile_commands", ["route:cache", "view:cache"]),
                                 smoke_login=g.get("smoke_login", {}), smoke_pages=g.get("smoke_pages", [])),
-            hops=[Hop(**h) for h in d["hops"]],
+            hops=[Hop(**{**h, "gates": [g for g in h.get("gates", ALL_GATES) if p.get("characterization", True) or g != "characterization"]})
+                  for h in d["hops"]],
             path=path, bundled_tools=not p.get("tools_dir"),
             skip_insecure=bool(p.get("skip_insecure_framework", True)),
+            characterization=bool(p.get("characterization", True)),
             framework_packages=list(p.get("framework_packages", ["laravel/framework"])),
         )
 
@@ -215,16 +218,43 @@ class Pipeline:
 
     # ------------------------------------------------------------------ agent
 
+    def decisions(self, hop: Hop) -> tuple[dict, str]:
+        """(gate được bỏ qua → lý do, chỉ dẫn của người dùng) cho chặng này — từ decisions.json (UI ghi)."""
+        d = read_json(self.run_dir / "decisions.json") or {}
+        waived = {w["gate"]: w.get("reason", "") for w in (d.get("waivers") or {}).get(hop.name, []) if w.get("gate") in hop.gates}
+        return waived, ((d.get("instructions") or {}).get(hop.name) or "").strip()
+
+    def effective_gates(self, hop: Hop) -> list[str]:
+        waived, _ = self.decisions(hop)
+        return [g for g in hop.gates if g not in waived]
+
+    def run_hop_gates(self, hop: Hop, stop_on_fail: bool = True) -> list:
+        waived, _ = self.decisions(hop)
+        res = run_gates(self.effective_gates(hop), self.env, self.ws, self.plan.gate_cfg, stop_on_fail=stop_on_fail)
+        for g in hop.gates:
+            if g in waived:
+                res.append(GateResult(g, True, f"Bỏ qua theo quyết định của người dùng — {waived[g] or 'chấp nhận rủi ro'}", waived=True))
+                print(f"    [BỎ QUA] {g}: theo quyết định của người dùng", flush=True)
+        return res
+
     def agent_task(self, hop: Hop, rep: HopReport) -> str:
         steps = "\n".join(f"- [{'OK' if ok else 'LỖI'}] {label}" + (f"\n```\n{out}\n```" if not ok else "")
                           for label, ok, out in rep.steps)
         prev = "\n".join(f"- ({f['kind']}) {f['text']}" for f in self.findings) or "(chưa có)"
+        waived, instruction = self.decisions(hop)
+        user = ""
+        if instruction:
+            user += f"## CHỈ DẪN CỦA NGƯỜI DÙNG (ưu tiên cao nhất — làm theo, vẫn giữ các nguyên tắc bắt buộc)\n{instruction}\n\n"
+        if waived:
+            user += ("## Gate người dùng đã cho BỎ QUA ở chặng này (không cần sửa, không chạy)\n"
+                     + "\n".join(f"- {g}: {r or 'chấp nhận rủi ro'}" for g, r in waived.items()) + "\n\n")
         return f"""# Bước nâng cấp: {hop.name} (PHP {hop.php})
 
+{user}
 ## Các bước harness đã chạy
 {steps}
 
-## Gate cần XANH (theo thứ tự): {', '.join(hop.gates)}
+## Gate cần XANH (theo thứ tự): {', '.join(self.effective_gates(hop))}
 Kết quả hiện tại:
 {format_results(rep.gates)}
 
@@ -240,20 +270,21 @@ Khác biệt chấp nhận được nằm trong {self.plan.accepted_diffs_file} 
     def run_agent(self, hop: Hop, rep: HopReport):
         if self.agent_mode == "claude-code":
             from .agent_cc import ClaudeCodeAgent
-            agent = ClaudeCodeAgent(self.env, self.ws, self.plan.gate_cfg, hop.gates, self.plan.accepted_diffs_file,
+            agent = ClaudeCodeAgent(self.env, self.ws, self.plan.gate_cfg, self.effective_gates(hop), self.plan.accepted_diffs_file,
                                     self.budget, self.run_dir / f"trajectory-{hop.name}.jsonl", self.run_dir,
                                     effort=self.effort, **self.agent_opts)
             out = agent.run(self.agent_task(hop, rep), hop.name)
         else:
             from .agent import FixerAgent  # import muộn: chế độ --agent none không cần SDK/API key
-            agent = FixerAgent(self.env, self.ws, self.plan.gate_cfg, hop.gates, self.plan.accepted_diffs_file,
+            agent = FixerAgent(self.env, self.ws, self.plan.gate_cfg, self.effective_gates(hop), self.plan.accepted_diffs_file,
                                self.budget, self.run_dir / f"trajectory-{hop.name}.json", effort=self.effort)
             out = agent.run(self.agent_task(hop, rep))
         self.findings += out.findings
         self.accepted += [{**d, "hop": hop.name} for d in out.accepted_diffs]
         self.rejected += [{**d, "hop": hop.name} for d in out.rejected_diffs]
         rep.agent = {"status": out.status, "summary": out.summary, "steps": out.steps, "cost_usd": round(out.cost_usd, 3),
-                     "accepted_diffs": len(out.accepted_diffs), "rejected_diffs": len(out.rejected_diffs)}
+                     "accepted_diffs": len(out.accepted_diffs), "rejected_diffs": len(out.rejected_diffs),
+                     "options": getattr(out, "options", [])}
         print(f"    🤖 agent: {out.status} — {out.steps} bước, ~${out.cost_usd:.2f} — {out.summary}", flush=True)
         return out
 
@@ -287,6 +318,13 @@ Khác biệt chấp nhận được nằm trong {self.plan.accepted_diffs_file} 
         if resume:
             done, skip_steps_for = self.load_previous()
         self.setup()
+        if not self.plan.characterization:
+            note = ("Không có test đối chiếu (người dùng bỏ qua): harness KHÔNG kiểm được thay đổi hành vi nghiệp vụ so với bản gốc — "
+                    "chỉ kiểm tra khởi động app, cú pháp, hàm sắp bỏ, cache, mở thử trang trên server thật, bảo mật package. "
+                    "Cần kiểm thử nghiệp vụ thủ công trước khi triển khai.")
+            if not any(f.get("text") == note for f in self.findings):
+                self.findings.append({"kind": "risk", "text": note})
+            print("  ⚠ Đã bỏ qua test đối chiếu — không có bước so với bản gốc", flush=True)
         selected = [h for h in self.plan.hops if not only or h.name in only]
         skipped_before = {r.name: r for r in self.reports if r.status == "skipped_insecure"}
         hops, carry = [], None
@@ -355,16 +393,17 @@ Khác biệt chấp nhận được nằm trong {self.plan.accepted_diffs_file} 
                     return False
                 print("  Gate:", flush=True)
                 self.status.set_hop(hop.name, step="gates")
-                rep.gates = run_gates(hop.gates, self.env, self.ws, self.plan.gate_cfg)
+                rep.gates = self.run_hop_gates(hop)
                 green = all(g.ok for g in rep.gates) and len(rep.gates) == len(hop.gates)
-                self.status.set_hop(hop.name, gates=[{"name": g.name, "ok": g.ok, "summary": g.summary} for g in rep.gates])
+                self.status.set_hop(hop.name, gates=[{"name": g.name, "ok": g.ok, "summary": g.summary, "waived": g.waived}
+                                                     for g in rep.gates])
                 if not green and self.agent_mode != "none":
                     print("  Agent sửa lỗi:", flush=True)
                     self.status.set_hop(hop.name, step="agent", trajectory=str(self.run_dir / f"trajectory-{hop.name}.jsonl"))
                     self.run_agent(hop, rep)
                     print("  Harness kiểm chứng lại toàn bộ gate:", flush=True)
                     self.status.set_hop(hop.name, step="verify", agent=rep.agent)
-                    rep.gates = run_gates(hop.gates, self.env, self.ws, self.plan.gate_cfg, stop_on_fail=False)
+                    rep.gates = self.run_hop_gates(hop, stop_on_fail=False)
                     green = all(g.ok for g in rep.gates)
                     rep.status = "fixed_by_agent" if green else "needs_human"
                 elif not green:
@@ -372,12 +411,20 @@ Khác biệt chấp nhận được nằm trong {self.plan.accepted_diffs_file} 
                 else:
                     rep.status = "passed"
                 rep.seconds = time.time() - t0
-                self.status.set_hop(hop.name, status=rep.status, seconds=round(rep.seconds),
-                                    gates=[{"name": g.name, "ok": g.ok, "summary": g.summary} for g in rep.gates])
+                self.status.set_hop(hop.name, status=rep.status, seconds=round(rep.seconds), agent=rep.agent,
+                                    gates=[{"name": g.name, "ok": g.ok, "summary": g.summary, "waived": g.waived} for g in rep.gates])
                 if not green:
                     print(f"  ⛔ Dừng ở hop {hop.name}: {rep.status}. Workspace giữ nguyên để người xem: {self.ws.path}", flush=True)
                     self.status.update(state=rep.status, message=f"Dừng ở hop {hop.name}: {rep.status}")
                     return False
+                waived, _ = self.decisions(hop)
+                if waived:
+                    rep.note = (rep.note + " " if rep.note else "") + "Bỏ qua bước kiểm tra theo quyết định người dùng: " + \
+                        "; ".join(f"{g} ({r or 'chấp nhận rủi ro'})" for g, r in waived.items())
+                    for g, r in waived.items():
+                        text = f"Chặng {hop.name}: bỏ qua bước kiểm tra '{g}' theo quyết định của người dùng — {r or 'chấp nhận rủi ro'}."
+                        if not any(f.get("text") == text for f in self.findings):
+                            self.findings.append({"kind": "risk", "text": text})
                 rep.commit = self.ws.commit(f"harness: {hop.name} (PHP {hop.php})\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
                                             tag=f"hop-{hop.name}")
                 self.status.set_hop(hop.name, commit=rep.commit, step="done")

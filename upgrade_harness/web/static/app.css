@@ -151,3 +151,24 @@ details>summary{cursor:pointer;font-size:14px;color:var(--accent)}
 .ckbody{align-items:stretch}
 .chip{max-width:min(560px,50vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .f code,.hint code{font-family:var(--mono);font-size:12px;background:#F0F0EC;border-radius:4px;padding:0 4px}
+
+/* Nút đang chạy: vòng xoay nhỏ + khoá bấm */
+.btn[data-busy]{cursor:progress;opacity:.8}
+.btn[data-busy]::before{content:"";flex:none;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:tms-spin .7s linear infinite}
+@keyframes tms-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.btn[data-busy]::before{animation-duration:2s}}
+
+/* Bước đã bỏ qua */
+.steps .n.skip{background:#C98A00;border-color:#C98A00;color:#fff}
+.panel.skipbox{border-style:dashed;background:#FBFBF9}
+.btn.warn-outline{color:var(--warn-ink);border-color:var(--warn-line)}
+.callout.col{flex-direction:column;align-items:stretch}.callout.col .txt{flex:none}
+
+/* Khối lệnh có nút Copy */
+.cmd{display:flex;gap:8px;align-items:flex-start}.cmd pre{flex:1;min-width:0;margin:0}
+#deliver .kv span:last-child{overflow-wrap:anywhere}
+
+/* Phương án để tiếp tục */
+.opts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.opt{border:1px solid var(--line);background:#fff;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px}
+#decide .lbl-sm{margin-top:10px}
